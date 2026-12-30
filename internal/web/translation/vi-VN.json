@@ -112,6 +112,7 @@
     "saveQr": "Lưu QR"
   },
   "menu": {
+    "iranproLegacy": "Quản lý IranPro",
     "theme": "Chủ đề",
     "dashboard": "Trạng thái hệ thống",
     "inbounds": "Inbound",
