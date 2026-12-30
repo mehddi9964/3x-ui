@@ -25,6 +25,7 @@ const SettingsPage = lazy(() => import('@/pages/settings/SettingsPage'));
 const XrayPage = lazy(() => import('@/pages/xray/XrayPage'));
 const ApiDocsPage = lazy(() => import('@/pages/api-docs/ApiDocsPage'));
 const SponsorsPage = lazy(() => import('@/pages/sponsors/SponsorsPage'));
+const NativeBondPage = lazy(() => import('@/pages/iranpro/NativeBondPage'));
 const LegacyPage = lazy(() => import('@/pages/iranpro/LegacyPage'));
 
 export interface PanelRoute {
@@ -41,6 +42,7 @@ export const PANEL_ROUTES: PanelRoute[] = [
   { path: '/inbounds', titleKey: 'menu.inbounds', icon: ImportOutlined, component: InboundsPage },
   { path: '/clients', titleKey: 'menu.clients', icon: TeamOutlined, component: ClientsPage },
   { path: '/iranpro-legacy', titleKey: 'menu.iranproLegacy', icon: TeamOutlined, component: LegacyPage },
+  { path: '/iranpro-native-bond', titleKey: 'menu.iranproNativeBond', icon: SwapOutlined, component: NativeBondPage },
   { path: '/groups', titleKey: 'menu.groups', icon: TagsOutlined, component: GroupsPage },
   { path: '/nodes', titleKey: 'menu.nodes', icon: ClusterOutlined, component: NodesPage },
   { path: '/hosts', titleKey: 'menu.hosts', icon: GlobalOutlined, component: HostsPage },

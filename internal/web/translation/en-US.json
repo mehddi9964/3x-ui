@@ -113,6 +113,7 @@
   },
   "menu": {
     "iranproLegacy": "IranPro management",
+    "iranproNativeBond": "Reverse Bonding",
     "theme": "Theme",
     "dashboard": "Overview",
     "inbounds": "Inbounds",

@@ -304,6 +304,7 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 
 	s.index = controller.NewIndexController(g)
 	s.panel = controller.NewXUIController(g)
+	controller.RegisterIranProNativeBond(g)
 	s.api = controller.NewAPIController(g, engine)
 
 	// Initialize WebSocket hub
