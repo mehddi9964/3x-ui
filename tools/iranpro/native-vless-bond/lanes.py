@@ -77,7 +77,7 @@ def iran_snippet():
         rules.extend([{"type":"field","inboundTag":[tag],"domain":["full:"+INNER],"network":"tcp","port":"443","outboundTag":f"iranpro-bond-lane-{i}"},
                       {"type":"field","inboundTag":[tag],"outboundTag":"bond-deny"}])
     return {"inbounds":ins,"outbounds":[{"tag":"bond-deny","protocol":"blackhole"},
-                    {"tag":"iranpro-native-bond","protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":19549}]}}],
+                    {"tag":"iranpro-native-bond","protocol":"socks","settings":{"address":"127.0.0.1","port":19549}}],
             "routing":{"rules":rules}}
 
 def main():

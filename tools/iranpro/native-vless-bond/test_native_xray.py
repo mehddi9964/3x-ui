@@ -73,7 +73,6 @@ class NativeReverseTest(unittest.IsolatedAsyncioTestCase):
                     generated=json.loads(subprocess.check_output([fixture],timeout=10))
                     links=[v["url"] for v in generated["links"]]
                     iran=generated["config"]
-                    iran["outbounds"]=[o for o in iran["outbounds"] if o["tag"]!="iranpro-native-bond"]
                     for i in range(2):
                         next(v for v in iran["inbounds"] if v["tag"]==f"iranpro-bond-portal-{i}").update(listen="127.0.0.1",port=ports[i])
                         next(v for v in iran["inbounds"] if v["tag"]==f"bond-socks-{i}")["port"]=socks[i]

@@ -85,7 +85,7 @@ func Build(old,host string,ports [2]int)(string,[]Link,error){
   added=append(added,Obj{"type":"field","inboundTag":[]string{socks},"domain":[]string{"full:iranpro-bond.internal"},"network":"tcp","port":"443","outboundTag":lane},Obj{"type":"field","inboundTag":[]string{socks},"outboundTag":"bond-deny"})
   links=append(links,makeLink(h,p,id,path,enc))
  }
- out=append(out,Obj{"tag":"bond-deny","protocol":"blackhole"},Obj{"tag":"iranpro-native-bond","protocol":"socks","settings":Obj{"servers":[]any{Obj{"address":"127.0.0.1","port":19549}}}})
+ out=append(out,Obj{"tag":"bond-deny","protocol":"blackhole"},Obj{"tag":"iranpro-native-bond","protocol":"socks","settings":Obj{"address":"127.0.0.1","port":19549}})
  c["inbounds"]=in;c["outbounds"]=out;routing["rules"]=append(added,rules...)
  raw,e:=json.Marshal(c);return string(raw),links,e
 }

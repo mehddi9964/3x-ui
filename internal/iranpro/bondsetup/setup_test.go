@@ -16,6 +16,8 @@ func TestAutoBondPreservesExistingAndRecoversLinks(t *testing.T){
  origOut,_:=arr(old,"outbounds");newOut,_:=arr(next,"outbounds")
  origRules,_:=arr(old["routing"].(Obj),"rules");newRules,_:=arr(next["routing"].(Obj),"rules")
  if len(newIn)!=5||len(newOut)!=3||len(newRules)!=5||!reflect.DeepEqual(origIn,newIn[:1])||!reflect.DeepEqual(origOut,newOut[:1])||!reflect.DeepEqual(origRules,newRules[4:])||!reflect.DeepEqual(old["custom"],next["custom"]){t.Fatal("existing configuration changed")}
+ socksOut:=newOut[len(newOut)-1].(Obj)["settings"].(Obj)
+ if socksOut["address"]!="127.0.0.1"||socksOut["port"]!=json.Number("19549")||socksOut["servers"]!=nil{t.Fatal("non-native SOCKS outbound")}
  for i,l:=range links{
   u,e:=url.Parse(l.URL);if e!=nil||u.Hostname()!="bond.example.com"||u.Query().Get("security")!="none"||u.Query().Get("type")!="ws"||!strings.HasPrefix(u.Query().Get("encryption"),"mlkem768x25519plus.native.1rtt."){t.Fatal("invalid link")}
   portal:=newIn[1+i*2].(Obj);socks:=newIn[2+i*2].(Obj)

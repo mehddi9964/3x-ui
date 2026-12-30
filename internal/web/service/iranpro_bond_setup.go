@@ -6,6 +6,7 @@ import (
  "fmt"
  "net"
  "strconv"
+ "strings"
  "sync"
  "time"
 
@@ -13,6 +14,7 @@ import (
  "github.com/mhsanaei/3x-ui/v3/internal/database/model"
  "github.com/mhsanaei/3x-ui/v3/internal/iranpro/bondsetup"
  "github.com/mhsanaei/3x-ui/v3/internal/xray"
+ "github.com/mhsanaei/3x-ui/v3/internal/util/outboundcompat"
  "gorm.io/gorm"
 )
 
@@ -66,10 +68,7 @@ func IranProAutoBond(host string) ([]bondsetup.Link,error) {
  }
  if n!=2{return nil,errors.New("Two free Cloudflare HTTP ports required; no changes made")}
  candidate,links,e:=bondsetup.Build(old,h,selected);if e!=nil{return nil,e}
- var parsed xray.Config
- if json.Unmarshal([]byte(candidate),&parsed)!=nil || xray.ValidateRouting(parsed.RouterConfig)!=nil || ss.CheckXrayConfig(candidate)!=nil {
-  return nil,errors.New("Xray rejected the candidate before saving; no changes made")
- }
+ if e=validateIranProBondCandidate(ss,candidate);e!=nil{return nil,e}
  // Apply only an additive candidate built from the same DB revision. Never overwrite another editor's changes.
  var rowID int
  e=db.Transaction(func(tx *gorm.DB)error{
@@ -112,3 +111,20 @@ func bondSocketsReady(links []bondsetup.Link)bool{
  }
  return true
 }
+
+ // Validate the same compatibility-normalized representation as the native settings UI.
+ // Do not rewrite any existing settings in storage. Only the additive candidate is committed.
+ func validateIranProBondCandidate(ss *XraySettingService,candidate string)error{
+  normalized,_:=outboundcompat.UpgradeTemplate(candidate,outboundcompat.Upgrade)
+  var parsed xray.Config
+  if e:=json.Unmarshal([]byte(normalized),&parsed);e!=nil{return errors.New("Xray template JSON rejected; no changes made")}
+  if e:=xray.ValidateRouting(parsed.RouterConfig);e!=nil{return errors.New("Xray routing validation failed; no changes made")}
+  if e:=ss.CheckXrayConfig(normalized);e!=nil{
+   // Only fixed, non-secret tag names may be returned. Core errors may include credentials.
+   for _,tag:=range []string{"iranpro-bond-portal-0","iranpro-bond-portal-1","bond-socks-0","bond-socks-1","bond-deny","iranpro-native-bond"}{
+    if strings.Contains(e.Error(),tag){return fmt.Errorf("Xray rejected bonding component %s; no changes made",tag)}
+   }
+   return errors.New("Existing Xray template or bonding configuration rejected; no changes made")
+  }
+  return nil
+ }
