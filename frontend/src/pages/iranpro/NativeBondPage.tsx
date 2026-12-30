@@ -10,7 +10,7 @@ type Result = {
   snippet?: unknown;
   verified?: boolean;
   egress_ip?: string | null;
-  lanes?: {tls_verified:boolean;elapsed_ms?:number}[];
+  lanes?: { tls_verified: boolean; elapsed_ms?: number }[];
   expected_ip?: string;
   elapsed_ms?: number;
 };
@@ -18,69 +18,110 @@ type Result = {
 export default function NativeBondPage() {
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [config, setConfig] = useState(false);
   const [bundle, setBundle] = useState('');
   const [snippet, setSnippet] = useState('');
   const [services, setServices] = useState<Record<string, string>>({});
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState('');
+  const running = Object.values(services).length > 0 && Object.values(services).every((v) => v === 'active');
+
+  async function request(action: string) {
+    const body = action === 'import' ? { action, bundle: JSON.parse(bundle) } : { action };
+    const response = await HttpUtil.post<Result>('/panel/iranpro-native-bond/control', body, {
+      headers: { 'X-IranPro-Bond': '1', 'Content-Type': 'application/json' },
+      silent: true, timeout: 90000,
+    });
+    if (!response.success || !response.obj?.ok) throw Error(response.msg || 'عملیات ناموفق');
+    const data = response.obj;
+    if (data.configured !== undefined) { setConfig(data.configured); setLoaded(true); }
+    if (data.services) setServices(data.services);
+    if (data.snippet) setSnippet(JSON.stringify(data.snippet, null, 2));
+    return data;
+  }
+
   async function act(action: string) {
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
-      const body = action === 'import' ? { action, bundle: JSON.parse(bundle) } : { action };
-      const response = await HttpUtil.post<Result>('/panel/iranpro-native-bond/control', body, {
-        headers: { 'X-IranPro-Bond': '1', 'Content-Type': 'application/json' },
-        silent: true, timeout: 90000,
-      });
-      if (!response.success || !response.obj?.ok) throw Error(response.msg || 'عملیات ناموفق');
-      const data = response.obj;
-      if (data.configured !== undefined) setConfig(data.configured);
-      if (data.services) setServices(data.services);
-      if (data.snippet) setSnippet(JSON.stringify(data.snippet, null, 2));
-      if (action === 'import') setBundle('');
-      if (action === 'test') setResult(data);
-      else if (action === 'stop' || action === 'start') setResult(null);
+      if (action === 'import') {
+        await request('import');
+        setBundle('');
+        setResult(await request('test'));
+      } else {
+        const data = await request(action);
+        if (action === 'test') setResult(data);
+        else if (action === 'start' || action === 'stop') setResult(null);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'خطای ارتباط');
-      if (action === 'test') setResult(null);
+      if (action === 'test' || action === 'import') setResult(null);
+      if (action === 'import') { try { await request('status'); } catch { /* retain original error */ } }
     } finally { setBusy(false); }
   }
+
   useEffect(() => { void act('status'); }, []);
   return (
-    <Space direction="vertical" size="large" style={{ width:'100%' }} dir="rtl">
-      <Typography.Title level={3}>ریورس باندینگ پنل به پنل</Typography.Title>
-      <Alert type="info" showIcon message="سمت ایران · دو مسیر مستقل VLESS Reverse" description="این صفحه سرویس کانکتور را مدیریت می‌کند. ساخت ورودی‌ها و اعمال قوانین مسیریابی از ابزارهای بومی ثنایی انجام می‌شود؛ مسیر کاربران فعلی خودکار تغییر نمی‌کند." />
-      <Card title="۱. ساخت دو کانفیگ در ورودی‌های ثنایی">
-        <p>دو ورودی اختصاصی VLESS روی پورت‌های آزاد HTTP کلودفلر (مثلاً 8080 و 2082)، با WS، security=none و VLESS Encryption فعال بسازید. برای هر ورودی یک UUID جدا و Reverse Tag تعیین کنید:</p>
-        <p dir="ltr"><code>iranpro-bond-lane-0</code> · <code>iranpro-bond-lane-1</code></p>
-        <p dir="ltr"><code>/bond-a</code> · <code>/bond-b</code></p>
-        <p>دو لینک را از ورودی‌ها کپی و در صفحه ریورس باندینگ هیدیفای وارد کنید. سپس بسته محرمانه سمت خارج را دریافت کنید.</p>
-        <Button onClick={() => navigate('/inbounds')}>مدیریت ورودی‌ها</Button>
-      </Card>
-      <Card title="۲. تنظیمات مسیریابی اختصاصی">
-        <p>قطعه JSON زیر فقط دو ورودی SOCKS محلی و مسیرهای همین باندینگ را تعریف می‌کند. آن را با تنظیمات بومی Xray ادغام کنید، نه جایگزین کل کانفیگ. اگر 3x-ui تگ ورودی متفاوتی تولید کرد، همان تگ واقعی را در قوانین استفاده کنید. قوانین اختصاصی باید پیش از قوانین عمومی قرار گیرند.</p>
-        <Space wrap><Button disabled={busy} onClick={() => void act('snippet')}>نمایش تنظیمات JSON</Button><Button onClick={() => navigate('/routing')}>مدیریت مسیریابی</Button><Button onClick={() => navigate('/outbound')}>مدیریت خروجی‌ها</Button></Space>
-        {snippet && <><Input.TextArea value={snippet} readOnly rows={12} dir="ltr" style={{marginTop:12}}/><Button onClick={() => void navigator.clipboard.writeText(snippet)} style={{marginTop:8}}>کپی JSON</Button></>}
-        <Alert style={{marginTop:12}} type="warning" message="هیچ قانون عمومی را تغییر ندهید. اعمال تنظیمات بومی Xray ممکن است اتصال‌های جاری را کوتاه‌مدت قطع کند." />
-      </Card>
-      <Card title="۳. وارد کردن بسته اتصال خارج">
-        <Input.TextArea rows={4} value={bundle} onChange={(e) => setBundle(e.target.value)} placeholder="JSON دریافتی از هیدیفای" dir="ltr" autoComplete="off" spellCheck={false} disabled={busy||config} />
-        <Space wrap style={{marginTop:12}}>
-          <Button type="primary" disabled={busy||config||!bundle.trim()} onClick={() => void act('import')}>وارد کردن و راه‌اندازی کانکتور محلی</Button>
-          <Button disabled={busy} onClick={() => void act('status')}>وضعیت</Button>
-          <Button disabled={busy||!config} onClick={() => void act('start')}>شروع</Button>
-          <Button danger disabled={busy||!config} onClick={() => { if(window.confirm('فقط کانکتور باندینگ متوقف شود؟')) void act('stop'); }}>توقف</Button>
+    <Space direction="vertical" size="middle" style={{ width: '100%', maxWidth: 760, margin: 'auto', display: 'flex' }} dir="rtl">
+      <Typography.Title level={3}>ریورس باندینگ · سرور ایران</Typography.Title>
+      <Card size="small">
+        <Space wrap>
+          <strong>وضعیت:</strong>
+          <Tag color={result?.verified && running ? 'green' : running ? 'blue' : 'default'}>
+            {!loaded ? 'نامشخص' : !running ? config ? 'متوقف' : 'تنظیم نشده' : result?.verified ? 'اتصال تأیید شد' : 'سرویس روشن؛ نیاز به تست'}
+          </Tag>
+          <Button size="small" disabled={busy} onClick={() => void act('status')}>به‌روزرسانی</Button>
         </Space>
-        <div style={{marginTop:12}}>{Object.entries(services).map(([name,value]) => <Tag key={name} color={value==='active'?'green':'default'}>{name}: {value}</Tag>)}</div>
+        {error && <Alert style={{ marginTop: 12 }} type="error" showIcon message={error} />}
       </Card>
-      <Card title="۴. تست ترافیک واقعی">
-        <p>ابتدا TLS پین‌شده هر مسیر به‌صورت جداگانه تست می‌شود؛ سپس آزمون HTTPS از SOCKS محلی 19549 انجام و IP خروجی مقایسه می‌شود. موفقیت TLS هر مسیر به‌تنهایی به معنای عبور ترافیک کاربران نیست.</p>
-        <Button type="primary" disabled={busy||!config} onClick={() => void act('test')}>تست اتصال</Button>
-        {result?.lanes?.map((lane,i) => <Tag key={i} color={lane.tls_verified?'green':'red'}>مسیر {i+1}: {lane.tls_verified ? 'TLS OK · '+lane.elapsed_ms+' ms':'TLS failed'}</Tag>)}
-        {result && <Alert style={{marginTop:12}} type={result.verified?'success':'error'} message={result.verified?'خروجی سرور خارج تأیید شد':'IP خروجی مطابق انتظار نیست'} description={<span dir="ltr">{result.egress_ip||'No response'} · expected {result.expected_ip} · {result.elapsed_ms} ms</span>}/>}
+      {!config && <Card size="small" title="۱. ساخت دو لینک">
+        <p>در ثنایی دو ورودی اختصاصی VLESS با WebSocket، بدون TLS و با VLESS Encryption بسازید. پورت‌ها آزاد و متفاوت باشند.</p>
+        <div dir="ltr">
+          <p>8080 · /bond-a · <code>iranpro-bond-lane-0</code></p>
+          <p>2082 · /bond-b · <code>iranpro-bond-lane-1</code></p>
+        </div>
+        <p>برای هر مسیر UUID متفاوت بسازید و تگ بالا را در Reverse Tag قرار دهید. دو لینک را به هیدیفای بدهید.</p>
+        <Button type="primary" onClick={() => navigate('/inbounds')}>ساخت کانفیگ‌ها</Button>
+      </Card>}
+      <Card size="small" title="۲. مسیریابی دو مسیر (یک بار)">
+        <p>تنظیمات آماده را با کانفیگ Xray ادغام کنید؛ کانفیگ اصلی یا قوانین کاربران را جایگزین نکنید. تگ واقعی ورودی را در قوانین اختصاصی بررسی کنید و آن قوانین را قبل از قوانین عمومی قرار دهید.</p>
+        <Space wrap>
+          <Button disabled={busy} onClick={() => void act('snippet')}>دریافت تنظیمات آماده</Button>
+          <Button onClick={() => navigate('/routing')}>مسیریابی</Button>
+          <Button onClick={() => navigate('/outbound')}>خروجی‌ها</Button>
+        </Space>
+        {snippet && <><Input.TextArea value={snippet} readOnly rows={8} dir="ltr" style={{ marginTop: 12 }} />
+          <Button onClick={() => void navigator.clipboard.writeText(snippet).catch(() => setError('کپی نشد؛ متن را انتخاب کنید.'))}>کپی تنظیمات</Button></>}
+        <Alert style={{ marginTop: 12 }} type="warning" message="اعمال تنظیمات هسته اصلی ممکن است اتصال جاری کاربران را کوتاه‌مدت قطع کند." />
       </Card>
-      {error && <Alert type="error" showIcon message={error}/>}
+      {!config && <Card size="small" title="۳. بسته اتصال هیدیفای">
+        <Input.TextArea rows={3} value={bundle} onChange={(e) => setBundle(e.target.value)} placeholder="بسته اتصال کپی‌شده از هیدیفای" dir="ltr" autoComplete="off" spellCheck={false} disabled={busy || !loaded} />
+        <Space wrap style={{ marginTop: 12 }}>
+          <label>یا فایل بسته: <input type="file" accept=".json,application/json" disabled={busy || !loaded} onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file && file.size <= 32768) void file.text().then(setBundle).catch(() => setError('خواندن فایل ناموفق بود.'));
+            else if (file) setError('حجم فایل نامعتبر است.');
+            e.target.value = '';
+          }} /></label>
+          <Button type="primary" loading={busy} disabled={!loaded || !bundle.trim()} onClick={() => void act('import')}>اتصال و تست خودکار</Button>
+        </Space>
+      </Card>}
+      {config && <Card size="small" title="تست اتصال واقعی">
+        <Space wrap>
+          {!running && <Button disabled={busy} onClick={() => void act('start')}>شروع سرویس</Button>}
+          <Button type="primary" loading={busy} disabled={!running} onClick={() => void act('test')}>تست اتصال</Button>
+          {result?.lanes?.map((lane, i) => <Tag key={i} color={lane.tls_verified ? 'green' : 'red'}>مسیر {i + 1}: {lane.tls_verified ? lane.elapsed_ms + ' ms' : 'ناموفق'}</Tag>)}
+        </Space>
+        {result && running && <Alert style={{ marginTop: 12 }} type={result.verified ? 'success' : 'error'} message={result.verified ? 'IP خروجی خارج تأیید شد' : 'عبور ترافیک تأیید نشد'} description={<span dir="ltr">{result.egress_ip || 'No response'} · expected {result.expected_ip} · {result.elapsed_ms} ms</span>} />}
+      </Card>}
+      <details>
+        <summary style={{ cursor: 'pointer' }}>تنظیمات پیشرفته و وضعیت سرویس</summary>
+        <p>WS بیرونی بدون TLS است و ارتباط داخلی بسته احراز هویت می‌شود. تست مسیرها به معنی تغییر مسیر کاربران نیست.</p>
+        {Object.entries(services).map(([name, value]) => <Tag key={name} color={value === 'active' ? 'green' : 'default'}>{name}: {value}</Tag>)}
+        <Button danger disabled={busy || !Object.values(services).some((v) => v === 'active')} onClick={() => { if (window.confirm('فقط کانکتور باندینگ متوقف شود؟')) void act('stop'); }}>توقف سرویس</Button>
+      </details>
     </Space>
   );
 }

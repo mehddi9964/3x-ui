@@ -90,3 +90,9 @@ Iran 3x-ui: build the corresponding `iranpro-integration` branch (Go + React), t
 Never share the bundle or links. This initial UI refuses to overwrite an existing standalone installation. The existing app bonding, Psiphon and legacy tunnel services are not changed. Real WAN validation and a production 3x-ui build are still required.
 
 The Iran helper is invoked using a fixed systemd transient service because x-ui may have a read-only /etc and /usr. No systemd protection of x-ui is removed. CI exercises the native two-core loopback fixture against the built Xray binary before uploading a candidate.
+
+### Simplified setup
+
+1. Iran: create two dedicated encrypted VLESS WS reverse inbounds and merge the supplied routing snippet into the native configuration (never replace existing rules). Use free, distinct HTTP ports.
+2. Foreign: paste the two links and both public IPv4 addresses, then click setup. It validates, prepares, starts and exports the private peer bundle. If starting fails after preparation, retry Start without overwriting existing files.
+3. Iran: paste the bundle or select the downloaded JSON file and click Connect and test. The connector starts and the real traffic test runs. A green local service is not proof of WAN connectivity. Existing users are not automatically routed through the tunnel.
