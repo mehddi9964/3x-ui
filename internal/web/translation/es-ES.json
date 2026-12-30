@@ -112,6 +112,7 @@
     "saveQr": "Guardar QR"
   },
   "menu": {
+    "iranproLegacy": "Gestión de IranPro",
     "theme": "Tema",
     "dashboard": "Estado del Sistema",
     "inbounds": "Entradas",
