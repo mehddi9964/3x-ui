@@ -47,6 +47,10 @@ func (a *XUIController) initRouter(g *gin.RouterGroup) {
 	g.GET("/api-docs", a.panelSPA)
 	g.GET("/iranpro-legacy", a.panelSPA)
 	g.GET("/iranpro-legacy/data", a.iranproLegacyData)
+	g.GET("/iranpro-legacy/admins", a.iranproLegacyAdmins)
+	g.GET("/iranpro-legacy/services", a.iranproLegacyServices)
+	g.POST("/iranpro-legacy/manage", a.iranproLegacyManage)
+	g.POST("/iranpro-legacy/probe/:id", a.iranproLegacyProbe)
 
 	// SPA pages built by Vite don't have a server-rendered <meta name="csrf-token">,
 	// so they fetch the session token via this endpoint at startup and replay it
