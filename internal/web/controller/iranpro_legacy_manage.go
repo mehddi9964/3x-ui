@@ -1,0 +1,257 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+)
+
+type legacyAction struct {
+	Action string `json:"action"`
+	ID string `json:"id"`
+	Fields map[string]json.RawMessage `json:"fields"`
+}
+
+type legacyOperation struct {
+	Method string
+	Suffix string
+	Allowed string
+	OwnerOnly bool
+	Credentials bool
+}
+
+func legacyResolve(action legacyAction) (legacyOperation,error) {
+	uid:=action.ID
+	userFields:="name comment usage_limit_GB package_days enable mode owner_uuid reset_days reset_usage"
+	adminFields:="name comment max_users max_active_users max_online_users max_total_usage_GB usage_mode parent_uuid can_add_admin"
+	var v legacyOperation
+	switch action.Action {
+	case "user.create":
+		v=legacyOperation{"POST","users/",userFields,false,false}
+	case "user.edit":
+		v=legacyOperation{"PATCH","users/"+uid+"/",userFields,false,false}
+	case "user.delete":
+		v=legacyOperation{"DELETE","users/"+uid+"/","",false,false}
+	case "admin.create":
+		v=legacyOperation{"POST","admins/",adminFields,false,true}
+	case "admin.edit":
+		v=legacyOperation{"PATCH","admins/"+uid+"/",adminFields,false,false}
+	case "admin.delete":
+		v=legacyOperation{"DELETE","admins/"+uid+"/","",false,false}
+	case "psiphon.create":
+		v=legacyOperation{"POST","outbounds/","region",true,false}
+	case "admin.password":
+		v=legacyOperation{"POST","admins/"+uid+"/reset-password/","",false,true}
+	default:
+		return v,errors.New("unknown action")
+	}
+	if strings.HasSuffix(action.Action,".create") {
+		if uid!="" {return v,errors.New("unexpected ID")}
+	} else if !legacyKeyPattern.MatchString(uid) {
+		return v,errors.New("invalid ID")
+	}
+	for name:=range action.Fields {
+		allowed:=false
+		for _,field:=range strings.Fields(v.Allowed) {if name==field {allowed=true;break}}
+		if !allowed {return v,errors.New("unsupported field")}
+		raw:=action.Fields[name]
+		switch name {
+		case "enable","reset_days","reset_usage","can_add_admin":
+			if string(raw)!="true" && string(raw)!="false" {return v,errors.New("invalid boolean")}
+		case "usage_limit_GB","package_days","max_users","max_active_users","max_online_users","max_total_usage_GB":
+			var n float64
+			if string(raw)=="null" || json.Unmarshal(raw,&n)!=nil || math.IsNaN(n) || math.IsInf(n,0) || n<0 {return v,errors.New("invalid number")}
+			if name!="usage_limit_GB" && name!="max_total_usage_GB" && n!=math.Trunc(n) {return v,errors.New("integer required")}
+		default:
+			var str string
+			if string(raw)=="null" || json.Unmarshal(raw,&str)!=nil || len(str)>2048 {return v,errors.New("invalid text")}
+			if (name=="owner_uuid" || name=="parent_uuid") && str!="" && !legacyKeyPattern.MatchString(str) {return v,errors.New("invalid owner")}
+		}
+	}
+	return v,nil
+}
+
+func legacyNewClient() *http.Client {
+	return &http.Client{Timeout: 15*time.Second, Transport:&http.Transport{DisableKeepAlives:true},
+		CheckRedirect:func(_ *http.Request,_ []*http.Request) error {return http.ErrUseLastResponse}}
+}
+
+func legacyIdentity(ctx context.Context,client *http.Client,base,key string)(legacyAccount,error) {
+	var account legacyAccount
+	if !legacyKeyPattern.MatchString(key) {return account,errors.New("invalid key")}
+	if err:=legacyRead(ctx,client,base+"admins/me/",key,&account);err!=nil {return account,err}
+	if account.UUID!=key || (account.Mode!="super_admin" && account.Mode!="admin" && account.Mode!="agent") {return account,errors.New("identity mismatch")}
+	return account,nil
+}
+
+func legacyDoAction(ctx context.Context,client *http.Client,base,key string,action legacyAction)(map[string]string,error) {
+	op,err:=legacyResolve(action)
+	if err!=nil{return nil,err}
+	account,err:=legacyIdentity(ctx,client,base,key)
+	if err!=nil{return nil,err}
+	if op.OwnerOnly && account.Mode!="super_admin"{return nil,errors.New("owner required")}
+	if strings.HasPrefix(action.Action,"admin.") && action.ID==key {return nil,errors.New("self management denied")}
+	fields:=action.Fields
+	if fields==nil {fields=map[string]json.RawMessage{}}
+	if action.Action=="psiphon.create" {
+		var region string
+		if json.Unmarshal(fields["region"],&region)!=nil || !strings.Contains(" AT AU BE BG CA CH CZ DE DK EE ES FI FR GB HR HU IE IN IT JP LV NL NO PL PT RO RS SE SG SK US "," "+region+" ") || len(region)!=2 {return nil,errors.New("invalid Psiphon region")}
+		config,_:=json.Marshal(map[string]string{"type":"psiphon","egress_region":region,"data_directory":"data/psiphon-"+strings.ToLower(region)})
+		fields=map[string]json.RawMessage{}
+		for k,v:=range map[string]any{"name":"Psiphon "+region,"mode":"core_outbound","enabled":false,"config":string(config)}{fields[k],_=json.Marshal(v)}
+	}
+	raw,err:=json.Marshal(fields)
+	if err!=nil{return nil,err}
+	req,err:=http.NewRequestWithContext(ctx,op.Method,base+op.Suffix,bytes.NewReader(raw))
+	if err!=nil{return nil,err}
+	req.Header.Set("Hiddify-API-Key",key)
+	req.Header.Set("Accept","application/json")
+	req.Header.Set("Content-Type","application/json")
+	resp,err:=client.Do(req)
+	if err!=nil{return nil,err}
+	defer resp.Body.Close()
+	if resp.StatusCode<200 || resp.StatusCode>=300{return nil,errors.New("legacy operation rejected")}
+	const limit=2*1024*1024
+	b,err:=io.ReadAll(io.LimitReader(resp.Body,limit+1))
+	if err!=nil || len(b)>limit{return nil,errors.New("legacy result unavailable")}
+	var result map[string]json.RawMessage
+	if err=json.Unmarshal(b,&result);err!=nil{return nil,err}
+	out:=map[string]string{}
+	if op.Credentials {
+		// Expose the password only as a result of an explicit create/reset.
+		var password string
+		if err=json.Unmarshal(result["password"],&password);err!=nil || password=="" {return nil,errors.New("credential response unavailable")}
+		out["password"]=password
+	}
+	return out,nil
+}
+
+func (a *XUIController) iranproLegacyManage(c *gin.Context) {
+	c.Header("Cache-Control","no-store")
+	c.Header("X-Content-Type-Options","nosniff")
+	path:=os.Getenv("IRANPRO_LEGACY_ADMIN_PATH")
+	key:=c.GetHeader("X-IranPro-Admin-Key")
+	if !legacyPathPattern.MatchString(path) || !legacyKeyPattern.MatchString(key) {
+		c.JSON(400,gin.H{"success":false,"msg":"Legacy access not configured"});return
+	}
+	c.Request.Body=http.MaxBytesReader(c.Writer,c.Request.Body,32768)
+	var action legacyAction
+	dec:=json.NewDecoder(c.Request.Body)
+	dec.DisallowUnknownFields()
+	if err:=dec.Decode(&action);err!=nil || dec.Decode(new(any))!=io.EOF {
+		c.JSON(400,gin.H{"success":false,"msg":"Invalid request"});return
+	}
+	ctx,cancel:=context.WithTimeout(c.Request.Context(),30*time.Second)
+	defer cancel()
+	result,err:=legacyDoAction(ctx,legacyNewClient(),"http://127.0.0.1:9000/"+path+"/api/v2/admin/",key,action)
+	if err!=nil {
+		// A timeout may happen after a committed action: never retry a write.
+		c.JSON(400,gin.H{"success":false,"msg":"Operation rejected or result unknown; refresh before retrying"});return
+	}
+	c.JSON(200,gin.H{"success":true,"obj":result})
+}
+
+type legacyAdmin struct {
+	UUID string `json:"uuid"`
+	Name string `json:"name"`
+	Mode string `json:"mode"`
+	Parent string `json:"parent_name"`
+	CanEdit bool `json:"can_edit"`
+	CanDelete bool `json:"can_delete"`
+	Limits map[string]json.RawMessage `json:"limits"`
+}
+type legacyAdminList struct {
+	Me string `json:"me_uuid"`
+	Admins []legacyAdmin `json:"admins"`
+	CanCreate bool `json:"can_create"`
+}
+func (a *XUIController) iranproLegacyAdmins(c *gin.Context) {
+	c.Header("Cache-Control","no-store")
+	path:=os.Getenv("IRANPRO_LEGACY_ADMIN_PATH")
+	key:=c.GetHeader("X-IranPro-Admin-Key")
+	if !legacyPathPattern.MatchString(path) || !legacyKeyPattern.MatchString(key) {
+		c.JSON(400,gin.H{"success":false});return
+	}
+	base:="http://127.0.0.1:9000/"+path+"/api/v2/admin/"
+	client:=legacyNewClient()
+	ctx,cancel:=context.WithTimeout(c.Request.Context(),30*time.Second)
+	defer cancel()
+	if _,err:=legacyIdentity(ctx,client,base,key);err!=nil {c.JSON(403,gin.H{"success":false});return}
+	var page legacyAdminList
+	if err:=legacyRead(ctx,client,base+"admins/",key,&page);err!=nil || page.Me!=key || page.Admins==nil {c.JSON(502,gin.H{"success":false});return}
+	c.JSON(200,gin.H{"success":true,"obj":page})
+}
+
+type legacyBonding struct {
+ TCPReady bool `json:"bonding_tcp_ready"`
+ Metered bool `json:"metering_required"`
+ WSSVerified bool `json:"public_wss_verified"`
+ AppVerified bool `json:"app_pair_verified"`
+}
+type legacyServiceData struct {
+ Bonding *legacyBonding `json:"bonding"`
+ Outbounds []struct {
+  ID int `json:"id"`
+  Name string `json:"name"`
+  Mode string `json:"mode"`
+  Enabled bool `json:"enabled"`
+  Default bool `json:"is_default"`
+ } `json:"outbounds"`
+}
+func (a *XUIController) iranproLegacyServices(c *gin.Context) {
+ c.Header("Cache-Control","no-store")
+ path:=os.Getenv("IRANPRO_LEGACY_ADMIN_PATH")
+ key:=c.GetHeader("X-IranPro-Admin-Key")
+ if !legacyPathPattern.MatchString(path) || !legacyKeyPattern.MatchString(key) {c.JSON(400,gin.H{"success":false});return}
+ origin:="http://127.0.0.1:9000/"+path+"/"
+ ctx,cancel:=context.WithTimeout(c.Request.Context(),30*time.Second)
+ defer cancel()
+ client:=legacyNewClient()
+ account,err:=legacyIdentity(ctx,client,origin+"api/v2/admin/",key)
+ if err!=nil || account.Mode!="super_admin"{c.JSON(403,gin.H{"success":false});return}
+ var p legacyServiceData
+ if err:=legacyRead(ctx,client,origin+"api/v2/admin/outbounds/",key,&p);err!=nil {c.JSON(502,gin.H{"success":false});return}
+ var b legacyBonding
+ if err:=legacyRead(ctx,client,origin+"admin/iranpro-status/",key,&b);err==nil{p.Bonding=&b}
+ c.JSON(200,gin.H{"success":true,"obj":p})
+}
+var legacyNumericID=regexp.MustCompile("^[1-9][0-9]{0,8}$")
+func (a *XUIController) iranproLegacyProbe(c *gin.Context) {
+ c.Header("Cache-Control","no-store")
+ path:=os.Getenv("IRANPRO_LEGACY_ADMIN_PATH")
+ key:=c.GetHeader("X-IranPro-Admin-Key")
+ id:=c.Param("id")
+ if !legacyPathPattern.MatchString(path) || !legacyKeyPattern.MatchString(key) || !legacyNumericID.MatchString(id) {c.JSON(400,gin.H{"success":false});return}
+ base:="http://127.0.0.1:9000/"+path+"/api/v2/admin/"
+ ctx,cancel:=context.WithTimeout(c.Request.Context(),30*time.Second)
+ defer cancel()
+ client:=legacyNewClient()
+ account,err:=legacyIdentity(ctx,client,base,key)
+ if err!=nil || account.Mode!="super_admin" {c.JSON(403,gin.H{"success":false});return}
+ req,err:=http.NewRequestWithContext(ctx,"POST",base+"outbounds/"+id+"/probe/",strings.NewReader("{\"speed\":false}"))
+ if err!=nil {c.JSON(502,gin.H{"success":false});return}
+ req.Header.Set("Hiddify-API-Key",key)
+ req.Header.Set("Content-Type","application/json")
+ req.Header.Set("Accept","application/json")
+ client.Timeout=25*time.Second
+ resp,err:=client.Do(req)
+ if err!=nil {c.JSON(502,gin.H{"success":false});return}
+ defer resp.Body.Close()
+ var p struct {
+  Status string `json:"status"`
+  Latency *float64 `json:"latency_ms"`
+  Country *string `json:"country"`
+ }
+ if resp.StatusCode!=200 || json.NewDecoder(io.LimitReader(resp.Body,65536)).Decode(&p)!=nil {c.JSON(502,gin.H{"success":false});return}
+ c.JSON(200,gin.H{"success":true,"obj":p})
+}
