@@ -112,6 +112,7 @@
     "saveQr": "QR'ı kaydet"
   },
   "menu": {
+    "iranproLegacy": "IranPro yönetimi",
     "theme": "Tema",
     "dashboard": "Genel Bakış",
     "inbounds": "Gelen Bağlantılar",
