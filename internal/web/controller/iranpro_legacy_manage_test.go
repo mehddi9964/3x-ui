@@ -2,6 +2,8 @@ package controller
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -78,5 +80,22 @@ func TestIranProBondingDenialProbe(t *testing.T) {
   ok,elapsed:=legacyBondingDenial(context.Background(),s.Client(),s.URL)
   s.Close()
   if ok!=(status==403)||elapsed==nil{t.Fatal("incorrect probe status",status)}
+ }
+}
+
+func TestIranProPrivateBondingUpgrade(t *testing.T) {
+ for _,valid:=range []bool{false,true}{
+  s:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+   digest:=sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key")+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+   accept:=base64.StdEncoding.EncodeToString(digest[:])
+   if !valid{accept="wrong"}
+   w.Header().Set("Connection","Upgrade")
+   w.Header().Set("Upgrade","websocket")
+   w.Header().Set("Sec-WebSocket-Accept",accept)
+   w.WriteHeader(101)
+  }))
+  ok:=legacyBondingUpgrade(context.Background(),s.Client(),s.URL)
+  s.Close()
+  if ok!=valid{t.Fatal("invalid handshake result",valid)}
  }
 }

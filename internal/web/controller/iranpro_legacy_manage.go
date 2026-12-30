@@ -3,6 +3,11 @@ package controller
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/tls"
+	"encoding/base64"
+	"net"
 	"encoding/json"
 	"errors"
 	"io"
@@ -211,6 +216,8 @@ type legacyBonding struct {
  AppVerified bool `json:"app_pair_verified"`
  DenialVerified bool `json:"unauthenticated_denial_verified"`
  ProbeMS *int64 `json:"probe_ms"`
+ PrivateWSSVerified bool `json:"private_wss_verified"`
+ PrivateWSSConfigured bool `json:"private_wss_configured"`
 }
 type legacyServiceData struct {
  Bonding *legacyBonding `json:"bonding"`
@@ -276,6 +283,11 @@ func (a *XUIController) iranproLegacyServices(c *gin.Context) {
   // Health-only is not an authenticated end-to-end traffic test. Independently
   // check that the loopback origin rejects an unmetered WebSocket handshake.
   b.DenialVerified,b.ProbeMS=legacyBondingDenial(ctx,client,"http://127.0.0.1:18443/iranpro-bonding/v2")
+  domain:=os.Getenv("IRANPRO_BONDING_DOMAIN")
+  b.PrivateWSSConfigured=legacyBondingDomain.MatchString(domain)
+  if b.PrivateWSSConfigured && b.Metered && b.DenialVerified {
+   b.PrivateWSSVerified=legacyPrivateBondingCheck(ctx,domain)
+  }
   p.Bonding=&b
  }
  c.JSON(200,gin.H{"success":true,"obj":p})
@@ -326,4 +338,46 @@ func legacyBondingDenial(ctx context.Context,client *http.Client,endpoint string
  defer resp.Body.Close()
  elapsed:=time.Since(start).Milliseconds()
  return resp.StatusCode==http.StatusForbidden,&elapsed
+}
+
+var legacyBondingDomain=regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9.-]{1,251}[A-Za-z0-9]$")
+
+func legacyPrivateBondingCheck(ctx context.Context,domain string) bool {
+ if !legacyBondingDomain.MatchString(domain) {return false}
+ // Never dial a caller-controlled remote host. The private Hiddify listener
+ // is fixed; the certificate and Host header still use the configured domain.
+ transport:=&http.Transport{
+  DisableKeepAlives:true,
+  TLSClientConfig:&tls.Config{MinVersion:tls.VersionTLS12,ServerName:domain},
+  DialContext:func(ctx context.Context,network,addr string)(net.Conn,error){
+   return (&net.Dialer{Timeout:3*time.Second}).DialContext(ctx,"tcp","127.0.0.1:18444")
+  },
+ }
+ defer transport.CloseIdleConnections()
+ client:=&http.Client{Transport:transport,Timeout:5*time.Second,
+  CheckRedirect:func(_ *http.Request,_ []*http.Request)error{return http.ErrUseLastResponse}}
+ return legacyBondingUpgrade(ctx,client,"https://"+domain+"/iranpro-bonding/v2")
+}
+func legacyBondingUpgrade(ctx context.Context,client *http.Client,endpoint string)bool{
+ ctx,cancel:=context.WithTimeout(ctx,5*time.Second);defer cancel()
+ var nonce [16]byte
+ if _,err:=rand.Read(nonce[:]);err!=nil{return false}
+ key:=base64.StdEncoding.EncodeToString(nonce[:])
+ expected:=sha1.Sum([]byte(key+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+ req,err:=http.NewRequestWithContext(ctx,http.MethodGet,endpoint,nil)
+ if err!=nil{return false}
+ req.Header.Set("Connection","Upgrade")
+ req.Header.Set("Upgrade","websocket")
+ req.Header.Set("Sec-WebSocket-Version","13")
+ req.Header.Set("Sec-WebSocket-Key",key)
+ resp,err:=client.Do(req)
+ if err!=nil{return false}
+ defer resp.Body.Close()
+ hasUpgrade:=false
+ for _,value:=range strings.Split(resp.Header.Get("Connection"),","){
+  if strings.EqualFold(strings.TrimSpace(value),"upgrade"){hasUpgrade=true}
+ }
+ return resp.StatusCode==http.StatusSwitchingProtocols && hasUpgrade &&
+  strings.EqualFold(resp.Header.Get("Upgrade"),"websocket") &&
+  resp.Header.Get("Sec-WebSocket-Accept")==base64.StdEncoding.EncodeToString(expected[:])
 }

@@ -2,6 +2,7 @@ package controller
 
 import (
  "net/http"
+ "net"
  "os"
  "strings"
  "net/url"
@@ -35,6 +36,11 @@ func iranproAgentGuard(c *gin.Context) {
  c.Header("Referrer-Policy", "no-referrer")
  // Only a non-cookie bearer key is accepted. Same-origin browsers may send
  // custom headers; no CORS allowance and no authentication from query strings.
+ host,_,_:=net.SplitHostPort(c.Request.RemoteAddr)
+ peer:=net.ParseIP(host)
+ if c.Request.TLS==nil && (peer==nil || !peer.IsLoopback()) {
+  c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success":false});return
+ }
  if !legacyKeyPattern.MatchString(c.GetHeader("X-IranPro-Admin-Key")) {
   c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success":false});return
  }

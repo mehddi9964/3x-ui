@@ -17,7 +17,7 @@ interface AdminData { admins: LegacyAdmin[]; can_create: boolean }
 interface LegacyData { role: string; name: string; users: LegacyUser[] }
 interface Services {
   outbounds: LegacyOutbound[];
-  bonding: {bonding_tcp_ready: boolean; metering_required: boolean; public_wss_verified: boolean; app_pair_verified:boolean; unauthenticated_denial_verified?:boolean; probe_ms?:number|null} | null;
+  bonding: {bonding_tcp_ready: boolean; metering_required: boolean; public_wss_verified: boolean; app_pair_verified:boolean; unauthenticated_denial_verified?:boolean; probe_ms?:number|null; private_wss_verified?:boolean; private_wss_configured?:boolean} | null;
 }
 type Fields = Record<string,string|number|boolean>;
 type Edit = {action:string; id:string; fields:Fields};
@@ -183,6 +183,7 @@ export default function LegacyPage({standalone=false}:{standalone?:boolean}={}) 
                   <Tag>WSS: {services.bonding.public_wss_verified?'تأیید شده':'تأیید نشده'}</Tag>
                   <Tag>اپ: {services.bonding.app_pair_verified?'تأیید شده':'تأیید نشده'}</Tag>
                   <Tag color={services.bonding.unauthenticated_denial_verified?'green':'default'}>رد اتصال بدون حسابداری: {services.bonding.unauthenticated_denial_verified?'تأیید شده':'تأیید نشده'}</Tag>
+                  <Tag color={services.bonding.private_wss_verified?'green':'default'}>WSS خصوصی: {services.bonding.private_wss_verified?'تأیید شده':services.bonding.private_wss_configured?'تأیید نشده':'دامنه تست تنظیم نشده'}</Tag>
                   <Tag>تأخیر کنترل محلی: {services.bonding.probe_ms??'—'} ms</Tag>
                   <Button disabled={busy} onClick={()=>void refresh()}>تست مجدد بدون تغییر سرویس</Button>
                 </Space>:<Alert type="warning" message="وضعیت سرویس Bonding در دسترس نیست."/>}
