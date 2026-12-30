@@ -95,6 +95,12 @@ jobs:
           go build -o candidate/xray github.com/xtls/xray-core/main
           printf '%s\n' 'Development candidate; not a production migration installer.' > candidate/STATUS.txt
           sha256sum candidate/x-ui candidate/xray > candidate/SHA256SUMS
+      - name: Native reverse bonding tests (real loopback Xray)
+        env:
+          XRAY_BIN: ${{ github.workspace }}/candidate/xray
+        run: |
+          cd tools/iranpro/native-vless-bond
+          python3 -m unittest -v
       - uses: actions/upload-artifact@v7
         with:
           name: iranpro-development-candidate-linux-${{ matrix.arch }}

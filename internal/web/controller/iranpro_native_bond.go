@@ -58,7 +58,9 @@ func iranproNativeBondControl(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 85*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/local/libexec/iranpro-native-bond-ui/control.py", "iran")
+	// The x-ui service has ProtectSystem=full. Use a fixed transient service
+	// managed by systemd for the standalone helper, rather than weakening x-ui.
+	cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run", "--quiet", "--pipe", "--wait", "--collect", "--service-type=exec", "--property=RuntimeMaxSec=75s", "--property=UMask=0077", "--", "/usr/local/libexec/iranpro-native-bond-ui/control.py", "iran")
 	cmd.Stdin = bytes.NewReader(raw)
 	out, err := cmd.Output()
 	var result map[string]any
