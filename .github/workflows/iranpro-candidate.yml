@@ -13,7 +13,15 @@ jobs:
       - name: Test offline migration invariants
         run: python3 -m unittest discover -s tools/iranpro -v
   native-build-and-test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -48,6 +56,6 @@ jobs:
           sha256sum candidate/x-ui candidate/xray > candidate/SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
-          name: iranpro-development-candidate-linux-amd64
+          name: iranpro-development-candidate-linux-${{ matrix.arch }}
           path: candidate/
           if-no-files-found: error
