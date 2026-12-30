@@ -112,6 +112,7 @@
     "saveQr": "Uložiť QR kód"
   },
   "menu": {
+    "iranproLegacy": "Správa IranPro",
     "theme": "Vzhľad",
     "dashboard": "Prehľad",
     "inbounds": "Vstupy",
