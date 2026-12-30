@@ -78,7 +78,7 @@ func legacyResolve(action legacyAction) (legacyOperation,error) {
 		if !allowed {return v,errors.New("unsupported field")}
 		raw:=action.Fields[name]
 		switch name {
-		case "enable","reset_days","reset_usage","can_add_admin":
+		case "enable","enabled","reset_days","reset_usage","can_add_admin":
 			if string(raw)!="true" && string(raw)!="false" {return v,errors.New("invalid boolean")}
 		case "usage_limit_GB","package_days","max_users","max_active_users","max_online_users","max_total_usage_GB":
 			var n float64

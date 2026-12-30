@@ -99,3 +99,10 @@ func TestIranProPrivateBondingUpgrade(t *testing.T) {
   if ok!=valid{t.Fatal("invalid handshake result",valid)}
  }
 }
+
+func TestIranProPsiphonToggleBoolean(t *testing.T) {
+ for _,input:=range []string{"true","false","null",`"true"`,"1"}{
+  _,err:=legacyResolve(legacyAction{Action:"psiphon.toggle",ID:"7",Fields:map[string]json.RawMessage{"enabled":json.RawMessage(input)}})
+  if (err==nil)!=(input=="true"||input=="false"){t.Fatal("incorrect boolean validation",input)}
+ }
+}
