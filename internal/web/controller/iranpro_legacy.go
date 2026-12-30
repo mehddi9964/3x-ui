@@ -18,6 +18,10 @@ var legacyPathPattern = regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$")
 var legacyKeyPattern = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 type legacyUser struct {
+	UUID string `json:"uuid"`
+	PackageDays int `json:"package_days"`
+	Enable bool `json:"enable"`
+	OwnerUUID string `json:"owner_uuid"`
 	Name string `json:"name"`
 	Owner string `json:"owner_name"`
 	Status string `json:"status"`
