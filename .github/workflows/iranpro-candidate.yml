@@ -1,0 +1,53 @@
+name: IranPro candidate verification
+on:
+  push:
+    branches: [iranpro-integration]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  migration-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test offline migration invariants
+        run: python3 -m unittest discover -s tools/iranpro -v
+  native-build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend
+        working-directory: frontend
+        run: npm ci
+      - name: Check frontend types
+        working-directory: frontend
+        run: npm run typecheck
+      - name: Frontend tests
+        working-directory: frontend
+        run: npm test
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+      - name: Native tests
+        run: go test -count=1 -timeout 20m ./...
+      - name: Build development binary
+        run: |
+          mkdir -p candidate
+          go build -o candidate/x-ui .
+          go build -o candidate/xray github.com/xtls/xray-core/main
+          printf '%s\n' 'Development candidate; not a production migration installer.' > candidate/STATUS.txt
+          sha256sum candidate/x-ui candidate/xray > candidate/SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iranpro-development-candidate-linux-amd64
+          path: candidate/
+          if-no-files-found: error
