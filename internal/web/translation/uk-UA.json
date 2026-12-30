@@ -112,6 +112,7 @@
     "saveQr": "Зберегти QR"
   },
   "menu": {
+    "iranproLegacy": "Керування IranPro",
     "theme": "Тема",
     "dashboard": "Огляд",
     "inbounds": "Вхідні",
