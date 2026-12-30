@@ -8,6 +8,7 @@ type Result = {
   configured?: boolean;
   services?: Record<string, string>;
   snippet?: unknown;
+  links?: { port: number; url: string }[];
   verified?: boolean;
   egress_ip?: string | null;
   lanes?: { tls_verified: boolean; elapsed_ms?: number }[];
@@ -21,6 +22,8 @@ export default function NativeBondPage() {
   const [loaded, setLoaded] = useState(false);
   const [config, setConfig] = useState(false);
   const [bundle, setBundle] = useState('');
+  const [domain, setDomain] = useState('');
+  const [links, setLinks] = useState<{port: number; url: string}[]>([]);
   const [snippet, setSnippet] = useState('');
   const [services, setServices] = useState<Record<string, string>>({});
   const [result, setResult] = useState<Result | null>(null);
@@ -28,7 +31,7 @@ export default function NativeBondPage() {
   const running = Object.values(services).length > 0 && Object.values(services).every((v) => v === 'active');
 
   async function request(action: string) {
-    const body = action === 'import' ? { action, bundle: JSON.parse(bundle) } : { action };
+    const body = action === 'import' ? { action, bundle: JSON.parse(bundle) } : action === 'setup' ? { action, domain: domain.trim() } : { action };
     const response = await HttpUtil.post<Result>('/panel/iranpro-native-bond/control', body, {
       headers: { 'X-IranPro-Bond': '1', 'Content-Type': 'application/json' },
       silent: true, timeout: 90000,
@@ -38,6 +41,7 @@ export default function NativeBondPage() {
     if (data.configured !== undefined) { setConfig(data.configured); setLoaded(true); }
     if (data.services) setServices(data.services);
     if (data.snippet) setSnippet(JSON.stringify(data.snippet, null, 2));
+    if (data.links) setLinks(data.links);
     return data;
   }
 
@@ -76,27 +80,24 @@ export default function NativeBondPage() {
         </Space>
         {error && <Alert style={{ marginTop: 12 }} type="error" showIcon message={error} />}
       </Card>
-      {!config && <Card size="small" title="۱. ساخت دو لینک">
-        <p>در ثنایی دو ورودی اختصاصی VLESS با WebSocket، بدون TLS و با VLESS Encryption بسازید. پورت‌ها آزاد و متفاوت باشند.</p>
-        <div dir="ltr">
-          <p>8080 · /bond-a · <code>iranpro-bond-lane-0</code></p>
-          <p>2082 · /bond-b · <code>iranpro-bond-lane-1</code></p>
-        </div>
-        <p>برای هر مسیر UUID متفاوت بسازید و تگ بالا را در Reverse Tag قرار دهید. دو لینک را به هیدیفای بدهید.</p>
-        <Button type="primary" onClick={() => navigate('/inbounds')}>ساخت کانفیگ‌ها</Button>
-      </Card>}
-      <Card size="small" title="۲. مسیریابی دو مسیر (یک بار)">
-        <p>تنظیمات آماده را با کانفیگ Xray ادغام کنید؛ کانفیگ اصلی یا قوانین کاربران را جایگزین نکنید. تگ واقعی ورودی را در قوانین اختصاصی بررسی کنید و آن قوانین را قبل از قوانین عمومی قرار دهید.</p>
-        <Space wrap>
-          <Button disabled={busy} onClick={() => void act('snippet')}>دریافت تنظیمات آماده</Button>
-          <Button onClick={() => navigate('/routing')}>مسیریابی</Button>
-          <Button onClick={() => navigate('/outbound')}>خروجی‌ها</Button>
+      <Card size="small" title="۱. ساخت خودکار دو کانفیگ">
+        <p>دامنه اختصاصی کلودفلر با رکورد نارنجی و بدون هدایت HTTP به HTTPS را وارد کنید. پورت‌های آزاد به‌صورت خودکار انتخاب می‌شوند؛ WS بدون TLS و VLESS Encryption فعال است.</p>
+        <Input dir="ltr" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="bond.example.com" autoComplete="off" disabled={busy} />
+        <Space wrap style={{marginTop: 12}}>
+          <Button type="primary" loading={busy} disabled={!domain.trim() || !loaded} onClick={() => {
+            if (window.confirm('دو ورودی اختصاصی، SOCKS و قوانین باندینگ ایجاد شوند؟ اعمال Xray ممکن است وقفه کوتاهی داشته باشد. کاربران موجود به باندینگ هدایت نمی‌شوند.')) void act('setup');
+          }}>ساخت کانفیگ‌ها و تنظیم خودکار</Button>
         </Space>
-        {snippet && <><Input.TextArea value={snippet} readOnly rows={8} dir="ltr" style={{ marginTop: 12 }} />
-          <Button onClick={() => void navigator.clipboard.writeText(snippet).catch(() => setError('کپی نشد؛ متن را انتخاب کنید.'))}>کپی تنظیمات</Button></>}
-        <Alert style={{ marginTop: 12 }} type="warning" message="اعمال تنظیمات هسته اصلی ممکن است اتصال جاری کاربران را کوتاه‌مدت قطع کند." />
+        {links.length > 0 && <div style={{marginTop: 12}}>
+          <Alert type="success" message="ورودی‌ها و مسیریابی آماده‌اند؛ دو لینک را به هیدیفای بدهید. این نتیجه، تست WAN نیست." showIcon />
+          {links.map((link,i) => <div key={link.port} style={{marginTop: 12}}>
+            <Typography.Text strong>مسیر {i+1} · پورت {link.port}</Typography.Text>
+            <Input.TextArea readOnly dir="ltr" autoComplete="off" spellCheck={false} rows={2} value={link.url}/>
+            <Button style={{marginTop: 4}} onClick={() => void navigator.clipboard.writeText(link.url).catch(() => setError('کپی نشد؛ متن را انتخاب کنید.'))}>کپی لینک</Button>
+          </div>)}
+        </div>}
       </Card>
-      {!config && <Card size="small" title="۳. بسته اتصال هیدیفای">
+      {!config && <Card size="small" title="۲. بسته اتصال هیدیفای">
         <Input.TextArea rows={3} value={bundle} onChange={(e) => setBundle(e.target.value)} placeholder="بسته اتصال کپی‌شده از هیدیفای" dir="ltr" autoComplete="off" spellCheck={false} disabled={busy || !loaded} />
         <Space wrap style={{ marginTop: 12 }}>
           <label>یا فایل بسته: <input type="file" accept=".json,application/json" disabled={busy || !loaded} onChange={(e) => {
@@ -118,6 +119,8 @@ export default function NativeBondPage() {
       </Card>}
       <details>
         <summary style={{ cursor: 'pointer' }}>تنظیمات پیشرفته و وضعیت سرویس</summary>
+        <Space wrap><Button disabled={busy} onClick={() => void act('snippet')}>مشاهده JSON مسیریابی</Button><Button onClick={() => navigate('/xray#advanced')}>Xray Settings</Button></Space>
+        {snippet && <Input.TextArea value={snippet} readOnly rows={8} dir="ltr" style={{marginTop: 8}}/>}
         <p>WS بیرونی بدون TLS است و ارتباط داخلی بسته احراز هویت می‌شود. تست مسیرها به معنی تغییر مسیر کاربران نیست.</p>
         {Object.entries(services).map(([name, value]) => <Tag key={name} color={value === 'active' ? 'green' : 'default'}>{name}: {value}</Tag>)}
         <Button danger disabled={busy || !Object.values(services).some((v) => v === 'active')} onClick={() => { if (window.confirm('فقط کانکتور باندینگ متوقف شود؟')) void act('stop'); }}>توقف سرویس</Button>

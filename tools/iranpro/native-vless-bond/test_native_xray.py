@@ -68,13 +68,25 @@ class NativeReverseTest(unittest.IsolatedAsyncioTestCase):
                     callbacks.append({"tag":f"callback-{i}","listen":"127.0.0.1","port":ports[i],"protocol":"vless",
                         "settings":{"clients":[{"id":ids[i],"reverse":{"tag":f"iranpro-bond-lane-{i}"}}],"decryption":decryption},
                         "streamSettings":{"network":"ws","security":"none","wsSettings":{"path":path}}})
-                cfg=foreign(links);iran=iran_snippet();iran["outbounds"]=iran["outbounds"][:1]
+                fixture=os.environ.get("IRANPRO_AUTO_BOND_FIXTURE")
+                if fixture:
+                    generated=json.loads(subprocess.check_output([fixture],timeout=10))
+                    links=[v["url"] for v in generated["links"]]
+                    iran=generated["config"]
+                    iran["outbounds"]=[o for o in iran["outbounds"] if o["tag"]!="iranpro-native-bond"]
+                    for i in range(2):
+                        next(v for v in iran["inbounds"] if v["tag"]==f"iranpro-bond-portal-{i}").update(listen="127.0.0.1",port=ports[i])
+                        next(v for v in iran["inbounds"] if v["tag"]==f"bond-socks-{i}")["port"]=socks[i]
+                else:
+                    iran=iran_snippet();iran["outbounds"]=iran["outbounds"][:1]
+                    for i in range(2):
+                        iran["inbounds"][i]["port"]=socks[i]
+                    iran["inbounds"]+=callbacks
+                cfg=foreign(links)
                 for i in range(2):
                     cfg["outbounds"][1+2*i]["settings"]["redirect"]=f"127.0.0.1:{relay[i]}"
                     cfg["outbounds"][1+2*i]["settings"]["firewall"][0]["port"]=relay[i]
                     cfg["outbounds"][2+2*i]["settings"].update(address="127.0.0.1",port=ports[i])
-                    iran["inbounds"][i]["port"]=socks[i]
-                iran["inbounds"]+=callbacks
                 for name,c in (("iran",iran),("outside",cfg)):
                     path=base/(name+".json");path.write_text(json.dumps(c))
                     subprocess.run([binary,"run","-test","-c",path],env=env,check=True,capture_output=True,timeout=10)

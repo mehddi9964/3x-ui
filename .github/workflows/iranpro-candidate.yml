@@ -93,6 +93,7 @@ jobs:
           mkdir -p candidate
           go build -o candidate/x-ui .
           go build -o candidate/xray github.com/xtls/xray-core/main
+          go build -o "$RUNNER_TEMP/auto-bond-fixture" ./internal/iranpro/bondsetup/fixture
           printf '%s\n' 'Development candidate; not a production migration installer.' > candidate/STATUS.txt
           sha256sum candidate/x-ui candidate/xray > candidate/SHA256SUMS
       - name: Native reverse bonding tests (real loopback Xray)
@@ -101,6 +102,7 @@ jobs:
         run: |
           cd tools/iranpro/native-vless-bond
           python3 -m unittest -v
+          IRANPRO_AUTO_BOND_FIXTURE="$RUNNER_TEMP/auto-bond-fixture" python3 -m unittest -v test_native_xray
       - uses: actions/upload-artifact@v7
         with:
           name: iranpro-development-candidate-linux-${{ matrix.arch }}

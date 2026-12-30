@@ -13,10 +13,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/middleware"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/session"
+	"github.com/mhsanaei/3x-ui/v3/internal/web/service"
 )
 
 // RegisterIranProNativeBond installs a session-only, CSRF-protected endpoint.
-// The fixed helper manages only the standalone connector; no user Xray reload.
+// Standalone connector actions use the fixed helper; explicit setup adds native template entries.
 func RegisterIranProNativeBond(g *gin.RouterGroup) {
 	base := &BaseController{}
 	g.GET("/panel/iranpro-native-bond", base.checkLogin, func(c *gin.Context) { serveDistPage(c, "index.html") })
@@ -45,7 +46,21 @@ func iranproNativeBondControl(c *gin.Context) {
 		return
 	}
 	action, _ := body["action"].(string)
-	switch action {
+	if action == "setup" {
+        host, ok := body["domain"].(string)
+        if !ok || len(body) != 2 {
+            c.AbortWithStatus(http.StatusBadRequest)
+            return
+        }
+        links, setupErr := service.IranProAutoBond(host)
+        if setupErr != nil {
+            c.JSON(http.StatusOK, gin.H{"success":false,"msg":setupErr.Error()})
+            return
+        }
+        c.JSON(http.StatusOK, gin.H{"success":true,"obj":gin.H{"ok":true,"links":links}})
+        return
+    }
+    switch action {
 	case "status", "snippet", "import", "start", "stop", "test":
 	default:
 		c.AbortWithStatus(http.StatusBadRequest)
