@@ -1,0 +1,49 @@
+name: IranPro clean native panel build
+on:
+  push:
+    branches: [iranpro-reverse-clean]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build upstream frontend without IranPro extras
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+      - name: Native panel tests
+        run: go test -count=1 -timeout 20m ./...
+      - name: Build panel and its pinned Xray
+        run: |
+          mkdir -p candidate
+          go build -o candidate/x-ui .
+          go build -o candidate/xray github.com/xtls/xray-core/main
+          candidate/xray version
+          sha256sum candidate/x-ui candidate/xray > candidate/SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iranpro-reverse-clean-linux-${{ matrix.arch }}
+          path: candidate/
+          if-no-files-found: error
