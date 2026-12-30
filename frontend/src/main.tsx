@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router/dom';
 import { message } from 'antd';
@@ -17,6 +18,10 @@ import { router } from '@/routes';
 
 // A stale tab keeps this entry's old chunk URLs after a deploy. Reload once per
 // panel base path and entry URL; the same bundle must not loop on a real outage.
+const LegacyAgentPage = lazy(() => import('@/pages/iranpro/LegacyPage'));
+const iranproAgentPath = (window.X_UI_BASE_PATH || '/').replace(/\/+$/, '') + '/panel/iranpro-agent';
+const isIranProAgent = window.location.pathname.replace(/\/+$/, '') === iranproAgentPath;
+
 const chunkRecoveryKey = `xui:chunk-recovery:${window.X_UI_BASE_PATH || '/'}:${import.meta.url}`;
 let chunkRecoveryCommitted = false;
 
@@ -55,7 +60,7 @@ readyI18n().then(() => {
       <AntdRootConfig>
         <ThemeProvider>
           <QueryProvider>
-            <RouterProvider router={router} />
+            {isIranProAgent ? <Suspense fallback={null}><LegacyAgentPage standalone /></Suspense> : <RouterProvider router={router} />}
           </QueryProvider>
         </ThemeProvider>
       </AntdRootConfig>,

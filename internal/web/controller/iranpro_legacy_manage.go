@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,6 +51,10 @@ func legacyResolve(action legacyAction) (legacyOperation,error) {
 		v=legacyOperation{"DELETE","admins/"+uid+"/","",false,false}
 	case "psiphon.create":
 		v=legacyOperation{"POST","outbounds/","region",true,false}
+	case "psiphon.toggle":
+		v=legacyOperation{"PATCH","outbounds/"+uid+"/","enabled",true,false}
+	case "psiphon.delete":
+		v=legacyOperation{"DELETE","outbounds/"+uid+"/","",true,false}
 	case "admin.password":
 		v=legacyOperation{"POST","admins/"+uid+"/reset-password/","",false,true}
 	default:
@@ -57,6 +62,8 @@ func legacyResolve(action legacyAction) (legacyOperation,error) {
 	}
 	if strings.HasSuffix(action.Action,".create") {
 		if uid!="" {return v,errors.New("unexpected ID")}
+	} else if strings.HasPrefix(action.Action,"psiphon.") {
+		if !legacyNumericID.MatchString(uid) {return v,errors.New("invalid outbound ID")}
 	} else if !legacyKeyPattern.MatchString(uid) {
 		return v,errors.New("invalid ID")
 	}
@@ -103,6 +110,9 @@ func legacyDoAction(ctx context.Context,client *http.Client,base,key string,acti
 	if strings.HasPrefix(action.Action,"admin.") && action.ID==key {return nil,errors.New("self management denied")}
 	fields:=action.Fields
 	if fields==nil {fields=map[string]json.RawMessage{}}
+	if (action.Action=="psiphon.toggle" || action.Action=="psiphon.delete") {
+		if err:=legacyCheckPsiphonMutation(ctx,client,base,key,action);err!=nil{return nil,err}
+	}
 	if action.Action=="psiphon.create" {
 		var region string
 		if json.Unmarshal(fields["region"],&region)!=nil || !strings.Contains(" AT AU BE BG CA CH CZ DE DK EE ES FI FR GB HR HU IE IN IT JP LV NL NO PL PT RO RS SE SG SK US "," "+region+" ") || len(region)!=2 {return nil,errors.New("invalid Psiphon region")}
@@ -132,6 +142,8 @@ func legacyDoAction(ctx context.Context,client *http.Client,base,key string,acti
 		var password string
 		if err=json.Unmarshal(result["password"],&password);err!=nil || password=="" {return nil,errors.New("credential response unavailable")}
 		out["password"]=password
+		var uuid string
+		if json.Unmarshal(result["uuid"],&uuid)==nil && legacyKeyPattern.MatchString(uuid) {out["uuid"]=uuid}
 	}
 	return out,nil
 }
@@ -197,16 +209,54 @@ type legacyBonding struct {
  Metered bool `json:"metering_required"`
  WSSVerified bool `json:"public_wss_verified"`
  AppVerified bool `json:"app_pair_verified"`
+ DenialVerified bool `json:"unauthenticated_denial_verified"`
+ ProbeMS *int64 `json:"probe_ms"`
 }
 type legacyServiceData struct {
  Bonding *legacyBonding `json:"bonding"`
- Outbounds []struct {
-  ID int `json:"id"`
-  Name string `json:"name"`
-  Mode string `json:"mode"`
-  Enabled bool `json:"enabled"`
-  Default bool `json:"is_default"`
- } `json:"outbounds"`
+ Outbounds []legacyServiceOutbound `json:"outbounds"`
+}
+type legacyServiceOutbound struct {
+ ID int `json:"id"`
+ Name string `json:"name"`
+ Mode string `json:"mode"`
+ Enabled bool `json:"enabled"`
+ Default bool `json:"is_default"`
+ Builtin bool `json:"is_builtin"`
+ Region string `json:"region,omitempty"`
+ // Config may contain credentials; custom unmarshalling inspects only provider and region.
+}
+func (o *legacyServiceOutbound) UnmarshalJSON(b []byte) error {
+ type plain legacyServiceOutbound
+ var p struct {
+  plain
+  Config string `json:"config"`
+ }
+ if err:=json.Unmarshal(b,&p);err!=nil{return err}
+ *o=legacyServiceOutbound(p.plain)
+ o.Region=""
+ if o.Mode=="core_outbound" {
+  var cfg struct { Type string `json:"type"`; Region string `json:"egress_region"` }
+  if json.Unmarshal([]byte(p.Config),&cfg)==nil && cfg.Type=="psiphon" && len(cfg.Region)==2 {
+   o.Region=cfg.Region
+  }
+ }
+ return nil
+}
+func legacyCheckPsiphonMutation(ctx context.Context,client *http.Client,base,key string,action legacyAction) error {
+ var page legacyServiceData
+ if err:=legacyRead(ctx,client,base+"outbounds/",key,&page);err!=nil{return err}
+ for _,out:=range page.Outbounds {
+  if strconv.Itoa(out.ID)!=action.ID {continue}
+  if out.Region=="" || out.Builtin || out.Default {return errors.New("not an editable non-default regional Psiphon")}
+  if action.Action=="psiphon.delete" && out.Enabled {return errors.New("disable before deleting")}
+  if action.Action=="psiphon.toggle" {
+   var enabled bool
+   if len(action.Fields)!=1 || json.Unmarshal(action.Fields["enabled"],&enabled)!=nil || enabled==out.Enabled {return errors.New("invalid or unchanged state")}
+  }
+  return nil
+ }
+ return errors.New("outbound not found")
 }
 func (a *XUIController) iranproLegacyServices(c *gin.Context) {
  c.Header("Cache-Control","no-store")
@@ -222,7 +272,12 @@ func (a *XUIController) iranproLegacyServices(c *gin.Context) {
  var p legacyServiceData
  if err:=legacyRead(ctx,client,origin+"api/v2/admin/outbounds/",key,&p);err!=nil {c.JSON(502,gin.H{"success":false});return}
  var b legacyBonding
- if err:=legacyRead(ctx,client,origin+"admin/iranpro-status/",key,&b);err==nil{p.Bonding=&b}
+ if err:=legacyRead(ctx,client,origin+"admin/iranpro-status/",key,&b);err==nil{
+  // Health-only is not an authenticated end-to-end traffic test. Independently
+  // check that the loopback origin rejects an unmetered WebSocket handshake.
+  b.DenialVerified,b.ProbeMS=legacyBondingDenial(ctx,client,"http://127.0.0.1:18443/iranpro-bonding/v2")
+  p.Bonding=&b
+ }
  c.JSON(200,gin.H{"success":true,"obj":p})
 }
 var legacyNumericID=regexp.MustCompile("^[1-9][0-9]{0,8}$")
@@ -254,4 +309,21 @@ func (a *XUIController) iranproLegacyProbe(c *gin.Context) {
  }
  if resp.StatusCode!=200 || json.NewDecoder(io.LimitReader(resp.Body,65536)).Decode(&p)!=nil {c.JSON(502,gin.H{"success":false});return}
  c.JSON(200,gin.H{"success":true,"obj":p})
+}
+
+func legacyBondingDenial(ctx context.Context,client *http.Client,endpoint string)(bool,*int64) {
+ ctx,cancel:=context.WithTimeout(ctx,3*time.Second)
+ defer cancel()
+ req,err:=http.NewRequestWithContext(ctx,http.MethodGet,endpoint,nil)
+ if err!=nil{return false,nil}
+ req.Header.Set("Connection","Upgrade")
+ req.Header.Set("Upgrade","websocket")
+ req.Header.Set("Sec-WebSocket-Version","13")
+ req.Header.Set("Sec-WebSocket-Key","dGhlIHNhbXBsZSBub25jZQ==")
+ start:=time.Now()
+ resp,err:=client.Do(req)
+ if err!=nil{return false,nil}
+ defer resp.Body.Close()
+ elapsed:=time.Since(start).Milliseconds()
+ return resp.StatusCode==http.StatusForbidden,&elapsed
 }

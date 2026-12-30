@@ -31,6 +31,7 @@ func NewXUIController(g *gin.RouterGroup) *XUIController {
 // The /panel/api, /panel/setting, /panel/xray sub-routers register POST/JSON
 // endpoints on different paths and stay untouched by the shell handler.
 func (a *XUIController) initRouter(g *gin.RouterGroup) {
+	a.registerIranProAgent(g)
 	g = g.Group("/panel")
 	g.Use(a.checkLogin)
 	g.Use(middleware.CSRFMiddleware(getRemoteIp))
