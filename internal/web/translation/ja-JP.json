@@ -112,6 +112,7 @@
     "saveQr": "QR を保存"
   },
   "menu": {
+    "iranproLegacy": "IranPro 管理",
     "theme": "テーマ",
     "dashboard": "ダッシュボード",
     "inbounds": "インバウンド",
