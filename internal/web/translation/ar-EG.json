@@ -113,6 +113,7 @@
   },
   "menu": {
     "iranproLegacy": "إدارة IranPro",
+    "iranproNativeBond": "ربط عكسي متعدد المسارات",
     "theme": "الثيم",
     "dashboard": "نظرة عامة",
     "inbounds": "الواردات",

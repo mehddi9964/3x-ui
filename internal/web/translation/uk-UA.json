@@ -113,6 +113,7 @@
   },
   "menu": {
     "iranproLegacy": "Керування IranPro",
+    "iranproNativeBond": "Зворотне об’єднання каналів",
     "theme": "Тема",
     "dashboard": "Огляд",
     "inbounds": "Вхідні",

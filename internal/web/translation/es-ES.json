@@ -113,6 +113,7 @@
   },
   "menu": {
     "iranproLegacy": "Gestión de IranPro",
+    "iranproNativeBond": "Agregación inversa",
     "theme": "Tema",
     "dashboard": "Estado del Sistema",
     "inbounds": "Entradas",

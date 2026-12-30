@@ -113,6 +113,7 @@
   },
   "menu": {
     "iranproLegacy": "IranPro 管理",
+    "iranproNativeBond": "反向链路聚合",
     "theme": "主题",
     "dashboard": "系统状态",
     "inbounds": "入站",

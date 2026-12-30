@@ -76,6 +76,7 @@ export const PALETTE_KEYWORDS: Record<string, string[]> = {
     'masque',
   ],
   '/clients': ['clients', 'users', 'sub', 'traffic', 'quota'],
+  '/iranpro-native-bond': ['iranpro', 'reverse', 'bonding', 'tunnel', 'vless', 'websocket', 'ریورس', 'باندینگ'],
   '/iranpro-legacy': ['iranpro', 'hiddify', 'legacy', 'psiphon', 'bonding', 'admins'],
   '/groups': ['groups', 'tags', 'batch'],
   '/nodes': ['nodes', 'servers', 'cluster', 'remote nodes'],

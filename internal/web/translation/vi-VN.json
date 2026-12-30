@@ -113,6 +113,7 @@
   },
   "menu": {
     "iranproLegacy": "Quản lý IranPro",
+    "iranproNativeBond": "Gộp đường truyền ngược",
     "theme": "Chủ đề",
     "dashboard": "Trạng thái hệ thống",
     "inbounds": "Inbound",

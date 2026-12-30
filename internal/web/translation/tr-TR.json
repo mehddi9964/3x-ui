@@ -113,6 +113,7 @@
   },
   "menu": {
     "iranproLegacy": "IranPro yönetimi",
+    "iranproNativeBond": "Ters bağlantı birleştirme",
     "theme": "Tema",
     "dashboard": "Genel Bakış",
     "inbounds": "Gelen Bağlantılar",
