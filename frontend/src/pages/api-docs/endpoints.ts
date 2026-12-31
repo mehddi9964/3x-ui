@@ -3716,6 +3716,52 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'POST',
+        path: '/panel/api/xray/iranproAuto',
+        summary: 'Manage and inspect dedicated Reverse Auto profiles.',
+        description:
+          'Requires a logged-in panel session. API-token authentication is not accepted. Start requires same-origin HTTPS, an eligible local inbound, and a dedicated Hiddify pairing link. Pairing credentials are write-only and are never included in the response. Rollback must be applied to the running Xray before stopping or forgetting an applied profile.',
+        security: [{ cookieAuth: [] }],
+        requestSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['action'],
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['status', 'start', 'retest', 'arm', 'rollback', 'stop', 'forget'],
+            },
+            link: {
+              type: 'string',
+              writeOnly: true,
+              maxLength: 2048,
+              description: 'Dedicated Hiddify pairing link, required for start.',
+            },
+            domain: {
+              type: 'string',
+              maxLength: 253,
+              description: 'Selected tunnel domain for start.',
+            },
+            inbound_id: {
+              type: 'integer',
+              description: 'Eligible local inbound ID, required for start.',
+            },
+            id: {
+              type: 'string',
+              description: 'Pairing profile ID for retest, arm, rollback, stop or forget.',
+            },
+          },
+        },
+        body: '{"action":"status"}',
+        responseObjectSchema: {
+          type: 'object',
+          properties: {
+            profiles: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            inbounds: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          },
+        },
+      },
+      {
+        method: 'POST',
         path: '/panel/api/xray/parseOutboundLink',
         summary: 'Parse a share link into an outbound without saving it.',
         description:
