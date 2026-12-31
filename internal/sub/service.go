@@ -1669,7 +1669,14 @@ func vlessEncryptionEnabled(settings map[string]any) bool {
 // vlessClientEncryption reads the client-side VLESS encryption from inbound settings. Inbounds
 // stored without the field (older panels, API adds) mean "none", as the frontend schema does.
 func vlessClientEncryption(settings map[string]any) string {
-	if encryption, _ := settings["encryption"].(string); encryption != "" {
+	encryption, _ := settings["encryption"].(string)
+	decryption, _ := settings["decryption"].(string)
+	// The inbound private key is authoritative. A previously generated public
+	// key may be stale after editing or importing the inbound.
+	if derived, ok := deriveVlessClientEncryption(decryption, encryption); ok {
+		return derived
+	}
+	if encryption != "" {
 		return encryption
 	}
 	return "none"
