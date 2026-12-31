@@ -1099,6 +1099,9 @@ func (s *XrayService) buildXrayConfig(db *gorm.DB, requireComplete, redactOpenVP
 		}))
 	}
 
+	if err := applyIranProAutoRoutes(xrayConfig, inbounds); err != nil {
+		return nil, err
+	}
 	xrayConfig.RouterConfig = dropRefusedScript(xrayConfig.RouterConfig, "routing", routingScriptRefused)
 	xrayConfig.DNSConfig = dropRefusedScript(xrayConfig.DNSConfig, "dns", dnsScriptRefused)
 	if excludedClients > 0 {

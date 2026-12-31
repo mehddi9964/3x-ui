@@ -1,7 +1,7 @@
 name: IranPro clean native panel build
 on:
   push:
-    branches: [iranpro-reverse-clean]
+    branches: [iranpro-reverse-clean, iranpro-reverse-auto-candidate]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,7 +27,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Build upstream frontend without IranPro extras
+      - name: Build panel frontend and Reverse Auto
         working-directory: frontend
         run: |
           npm ci
@@ -45,8 +45,13 @@ jobs:
           candidate/xray version
           printf '%s\n' "$GITHUB_SHA" > candidate/COMMIT
           sha256sum candidate/x-ui candidate/xray > candidate/SHA256SUMS
+      - name: Verify generated native candidates and fail-closed selector
+        run: |
+          XRAY_BIN="$PWD/candidate/xray" python3 -m unittest discover -s iranpro-auto -v
+          cp -a iranpro-auto candidate/
+          find candidate/iranpro-auto -type d -name __pycache__ -prune -exec rm -rf {} +
       - uses: actions/upload-artifact@v7
         with:
-          name: iranpro-reverse-clean-linux-${{ matrix.arch }}
+          name: iranpro-reverse-auto-linux-${{ matrix.arch }}
           path: candidate/
           if-no-files-found: error

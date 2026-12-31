@@ -47,6 +47,7 @@ func NewXraySettingController(g *gin.RouterGroup) *XraySettingController {
 	a := &XraySettingController{PiaService: integration.NewPiaService()}
 	a.OutboundService.OpenVPN = a.XrayService.OpenVPNManager()
 	a.initRouter(g)
+	service.StartIranProAutoReconciler()
 	return a
 }
 
@@ -72,6 +73,7 @@ func (a *XraySettingController) initRouter(g *gin.RouterGroup) {
 	g.POST("/balancerStatus", a.balancerStatus)
 	g.POST("/balancerOverride", a.balancerOverride)
 	g.POST("/routeTest", a.routeTest)
+	g.POST("/iranproAuto", a.iranProAuto)
 	g.GET("/masterRouting", a.listMasterRouting)
 	g.POST("/masterRouting", a.acceptMasterRouting)
 	g.POST("/masterRouting/remove", a.removeMasterRouting)
