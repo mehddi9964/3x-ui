@@ -33,6 +33,8 @@ jobs:
           npm ci
           npm run typecheck
           npm run build
+      - name: Verify native reverse export key derivation
+        run: go test -count=1 -v ./internal/sub -run '^TestIranProVlessEncryption'
       - name: Native panel tests
         run: go test -count=1 -timeout 20m ./...
       - name: Build panel and its pinned Xray
@@ -41,6 +43,7 @@ jobs:
           go build -o candidate/x-ui .
           go build -o candidate/xray github.com/xtls/xray-core/main
           candidate/xray version
+          printf '%s\n' "$GITHUB_SHA" > candidate/COMMIT
           sha256sum candidate/x-ui candidate/xray > candidate/SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
