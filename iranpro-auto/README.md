@@ -21,7 +21,7 @@ its own remote profile, and performs five authenticated round-trip probes, fixed
 Google HTTPS 204 through the selected Psiphon, and an authenticated 8 MiB upload
 and 8 MiB download. Eligibility: >=3/5 probes, HTTPS success, both speed results.
 Score: 50% reliability, 30% relative symmetric throughput, 20% relative median
-RTT. Health rechecked; a 15% score advantage avoids oscillation, loss of health
+RTT. Health rechecked; speed is re-tested manually or in at most two automatic recovery attempts for a lane without an initial measurement. A 15% score advantage avoids oscillation, loss of health
 fails over only to a verified candidate. No verified path means no direct
 fallback. TCP user forwarding only; unsupported user UDP is denied. H3 is a
 transport, not automatic UDP forwarding for users.

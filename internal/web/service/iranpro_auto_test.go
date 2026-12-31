@@ -17,7 +17,7 @@ func TestIranProAutoRouteIsolation(t *testing.T) {
     var got struct{Rules []struct{InboundTag []string `json:"inboundTag"`; OutboundTag string `json:"outboundTag"`} `json:"rules"`}
     if err:=json.Unmarshal(cfg.RouterConfig,&got);err!=nil{t.Fatal(err)}
     if len(got.Rules)!=3||got.Rules[0].InboundTag[0]!=i.Tag||got.Rules[1].OutboundTag!=iranProAutoPrefix+r.ID+"-deny"||got.Rules[2].InboundTag[0]!=j.Tag||got.Rules[2].OutboundTag!="direct"{t.Fatal("unexpected route change")}
-    if err:=xray.ValidateRouting(cfg.RouterConfig);err!=nil{t.Fatal(err)}
+    if err:=xray.ValidateRouting(json.RawMessage(cfg.RouterConfig));err!=nil{t.Fatal(err)}
     // An old binding cannot attach to a different database identity.
     r.InboundID=99;before:=string(cfg.RouterConfig)
     if err:=injectIranProAutoRoutes(cfg,[]*model.Inbound{i,j},[]iranProAutoRoute{r});err!=nil||string(cfg.RouterConfig)!=before{t.Fatal("stale selection altered config")}

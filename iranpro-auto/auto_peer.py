@@ -203,7 +203,7 @@ async def agent():
             if samples and row['https_ok']:
                 try:
                     await asyncio.to_thread(call,link,'speed',mode=mode)
-                    await asyncio.wait_for(monitor.probe(token,ctx,port),65);router.mark(port)
+                    await asyncio.wait_for(monitor.probe(token,ctx,port,on_ready=lambda:router.mark(port)),65);router.mark(port)
                 except (OSError,ValueError,asyncio.TimeoutError,asyncio.IncompleteReadError,http.client.HTTPException):pass
             row['state']='tested' if samples else ('UDP/H3 not verified' if mode=='h3' else 'unreachable')
         # Sequential throughput tests avoid each candidate saturating the same
@@ -259,19 +259,25 @@ async def agent():
                 status('connected' if current else 'no_verified_route',current);await asyncio.sleep(3)
         speed_busy=set()
         async def periodic():
-            last_speed=time.monotonic()
+            last_speed=time.monotonic();retry_left={mode:2 for mode in peers}
             while True:
                 await asyncio.sleep(15)
                 marker=ROOT/'retest'
-                if marker.exists() or time.monotonic()-last_speed>=300:
+                manual=marker.exists()
+                # Health probes are cheap. Speed consumes 16 MiB per lane,
+                # so only manual requests or two bounded recovery attempts
+                # for a lane that never produced a valid measurement.
+                retry=[n for n in peers if retry_left[n]>0 and not metrics[n].get('speed_at')]
+                if manual or (retry and time.monotonic()-last_speed>=300):
                     marker.unlink(missing_ok=True);last_speed=time.monotonic()
-                    for mode in peers:
+                    for mode in (list(peers) if manual else retry):
+                        if not manual:retry_left[mode]-=1
                         try:
                             token,ctx,port=peers[mode]
                             if not await web_ok(port):continue
                             speed_busy.add(mode)
                             await asyncio.to_thread(call,link,'speed',mode=mode)
-                            await asyncio.wait_for(monitor.probe(token,ctx,port),65);router.mark(port)
+                            await asyncio.wait_for(monitor.probe(token,ctx,port,on_ready=lambda:router.mark(port)),65);router.mark(port)
                         except (OSError,ValueError,asyncio.TimeoutError,asyncio.IncompleteReadError,http.client.HTTPException):pass
                         finally:speed_busy.discard(mode)
                 await fetch_remote()
