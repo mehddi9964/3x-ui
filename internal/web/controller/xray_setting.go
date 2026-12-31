@@ -73,7 +73,7 @@ func (a *XraySettingController) initRouter(g *gin.RouterGroup) {
 	g.POST("/balancerStatus", a.balancerStatus)
 	g.POST("/balancerOverride", a.balancerOverride)
 	g.POST("/routeTest", a.routeTest)
-	g.POST("/iranproAuto", a.iranProAuto)
+	g.POST("/iranproAuto", a.iranproAuto)
 	g.GET("/masterRouting", a.listMasterRouting)
 	g.POST("/masterRouting", a.acceptMasterRouting)
 	g.POST("/masterRouting/remove", a.removeMasterRouting)

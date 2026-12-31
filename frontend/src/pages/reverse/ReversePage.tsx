@@ -36,6 +36,7 @@ export default function ReversePage() {
     finally { setBusy(false); }
   };
   const start = async (values: Fields) => {
+    if (window.location.protocol !== 'https:') { setError('برای ارسال کلید اختصاصی، پنل ثنایی را از طریق HTTPS باز کنید.'); return; }
     const api = values.api.trim();
     const link = api.includes('#') ? api : api + '#' + (values.key || '').trim();
     // Do not retain credentials in state, local storage, or any log.

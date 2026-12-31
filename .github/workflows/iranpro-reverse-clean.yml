@@ -35,6 +35,8 @@ jobs:
           npm run build
       - name: Verify native reverse export key derivation
         run: go test -count=1 -v ./internal/sub -run '^TestIranProVlessEncryption'
+      - name: Verify Reverse route isolation and compile the API controller
+        run: go test -count=1 -run "^TestIranProAutoRouteIsolation$" ./internal/web/service ./internal/web/controller
       - name: Native panel tests
         run: go test -count=1 -timeout 20m ./...
       - name: Build panel and its pinned Xray

@@ -7,6 +7,8 @@ import (
     "errors"
     "io"
     "net/http"
+    "net/url"
+    "strings"
     "os/exec"
     "strconv"
     "time"
@@ -40,6 +42,8 @@ func (a *XraySettingController) iranproAuto(c *gin.Context) {
     switch req.Action {
     case "status":
     case "start":
+        origin,originErr:=url.Parse(c.GetHeader("Origin"))
+        if originErr!=nil || origin.Scheme!="https" || !strings.EqualFold(origin.Host,c.Request.Host) {jsonObj(c,nil,errors.New("Reverse pairing needs same-origin HTTPS"));return}
         if args["inbound_id"]=="" || len(req.Link)>2048 || len(req.Domain)>253 {jsonObj(c,nil,errors.New("select an enabled local inbound and provide its scoped pairing link"));return}
         args["link"]=req.Link;args["domain"]=req.Domain
         args["cert"],_=a.SettingService.GetCertFile();args["key"],_=a.SettingService.GetKeyFile()
