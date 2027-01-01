@@ -7,6 +7,8 @@ import asyncio, collections, contextlib, copy, fcntl, http.client, ipaddress, js
 from pathlib import Path
 from urllib.parse import urlsplit, urlencode
 import monitor
+import v3
+import network_v3
 from peer_router import Router
 
 BASE=Path('/etc/iranpro-auto-peer')
@@ -212,17 +214,24 @@ def rank(metrics):
         x['score']=round(100*(.50*x['successes']/max(5,x.get('attempts',5))+.30*(speed/best_speed if best_speed else 0)+.20*best_rtt/max(1,x['rtt_ms'])),2)
     return [name for name,_ in sorted(eligible,key=lambda z:(-z[1]['score'],z[1]['rtt_ms'],z[0]))]
 
-class ChoiceRouter(Router):
-    def __init__(self,ports):
-        # Existing SOCKS relay validates CONNECT, never resolves/dials target.
-        super().__init__(ports[:2],b'',None);self.ports=tuple(ports);self.order=[];self.internet={}
-    def available(self):
-        now=time.monotonic();return [p for p in self.order if self.internet.get(p,False) and now-self.live.get(p,-1e6)<=30]
+class ChoiceRouter(v3.SmartRouter):
+    pass
+
+def policy():
+    if not (ROOT/'policy.json').exists():return 'legacy'
+    mode=read(ROOT/'policy.json').get('policy')
+    if mode not in v3.POLICIES:raise ValueError('Invalid V3 policy')
+    return mode
+
+def pinned_ip():
+    try:return read(ROOT/'v3-pin.json')
+    except FileNotFoundError:return None
+
 
 async def agent():
-    stored=read(ROOT/'pair.json');link=stored['link'];metrics={k:{'mode':k,'label':v[2],'state':'pending'} for k,v in MODES.items()};procs={};peers={};router=None;server=None;tasks=[]
+    stored=read(ROOT/'pair.json');link=stored['link'];selected_policy=policy();pin=pinned_ip();metrics={k:{'mode':k,'label':v[2],'state':'pending'} for k,v in MODES.items()};procs={};peers={};histories={};router=None;server=None;tasks=[]
     def status(state,selected=None):
-        write(ROOT/'status.json',{'state':state,'pair_id':safe_url(link).fragment.split('.')[0], 'domain':stored['domain'],'inbound_id':stored['inbound_id'],'inbound_tag':stored['inbound_tag'],'inbound_port':stored['inbound_port'],'egress':stored.get('egress'),'candidates':list(metrics.values()),'selected':selected,'relay_port':stored['lane_ports'].get(selected,stored['relay']),'udp_enabled':bool(selected and stored.get('egress')=='direct' and metrics[selected].get('udp_ok')),'route_armed':(ROOT/'route.json').exists(),'updated_at':time.time()})
+        write(ROOT/'status.json',{'state':state,'policy':selected_policy,'v3_pin':pin if selected_policy!='legacy' else None,'v3_stats':router.snapshot() if router else {},'pair_id':safe_url(link).fragment.split('.')[0], 'domain':stored['domain'],'inbound_id':stored['inbound_id'],'inbound_tag':stored['inbound_tag'],'inbound_port':stored['inbound_port'],'egress':stored.get('egress'),'candidates':list(metrics.values()),'selected':selected,'relay_port':stored['lane_ports'].get(selected,stored['relay']),'udp_enabled':bool(selected and stored.get('egress')=='direct' and metrics[selected].get('udp_ok')),'route_armed':(ROOT/'route.json').exists(),'updated_at':time.time()})
     status('connecting')
     try:
         opts=(await asyncio.to_thread(call,link,'info'))['pair'];stored['egress']=opts.get('egress');lanes=prepare(opts,stored)
@@ -243,12 +252,12 @@ async def agent():
         if not peers:status('no_candidate');raise RuntimeError('No portal started')
         router=ChoiceRouter([v[2] for v in peers.values()]);status('testing')
         async def test(mode):
-            token,ctx,port=peers[mode];row=metrics[mode];samples=[]
+            token,ctx,port=peers[mode];row=metrics[mode];samples=[];attempts=[]
             for _ in range(5):
-                try:samples.append(await asyncio.wait_for(monitor.probe(token,ctx,port),14));router.mark(port)
-                except (OSError,ValueError,asyncio.TimeoutError,asyncio.IncompleteReadError):pass
+                try:samples.append(await asyncio.wait_for(monitor.probe(token,ctx,port),14));attempts.append(samples[-1]);router.mark(port)
+                except (OSError,ValueError,asyncio.TimeoutError,asyncio.IncompleteReadError):attempts.append(None)
                 await asyncio.sleep(.3)
-            row.update(successes=len(samples),attempts=5,rtt_ms=round(statistics.median(samples),1) if samples else None)
+            row.update(successes=len(samples),attempts=5,rtt_ms=round(statistics.median(samples),1) if samples else None,live=bool(samples),**v3.sample_stats(attempts));histories[mode]=attempts
             row['https_ok']=await web_ok(port) if samples else False
             router.internet[port]=row['https_ok']
             row['udp_ok']=stored.get('egress')=='direct' and row['https_ok'] and await asyncio.to_thread(udp_ok,port)
@@ -267,7 +276,9 @@ async def agent():
                 remote=await asyncio.to_thread(call,link,'status')
                 pair=remote.get('pair') or (await asyncio.to_thread(call,link,'info'))['pair']
                 egress=pair['egress']
-                if pair.get('revoked') or pair['id']!=ROOT.name:return
+                if pair.get('revoked') or pair['id']!=ROOT.name:
+                    for row in metrics.values():row.update(remote_verified=False,egress_matches=False)
+                    return
                 if stored.get('egress')!=egress:
                     stored['egress']=egress;write(ROOT/'pair.json',stored)
                     for n in peers:
@@ -276,16 +287,19 @@ async def agent():
                 for p in remote['profiles']:
                     speed=p.get('speed') or {};row=metrics.get(p.get('mode'))
                     if row:
-                        row['remote_running']=p.get('running',False);row['remote_verified']=p.get('healthy',False)
+                        row['remote_running']=p.get('running',False);row['remote_verified']=p.get('healthy',False);row['remote_at']=time.time()
                         row['egress_matches']=p.get('egress_mode')==egress and p.get('egress')==egress
                         if not row['egress_matches']:row['udp_ok']=False
-                        if speed and time.time()-speed.get('at',0)<300:row.update(download_mbps=speed.get('download_mbps'),upload_mbps=speed.get('upload_mbps'),speed_at=speed.get('at'))
+                        if speed and time.time()-speed.get('at',0)<300:
+                            if speed.get('at')!=row.get('speed_at'):
+                                row['speed_history']=(row.get('speed_history',[])+[{k:speed.get(k) for k in ('download_mbps','upload_mbps','at')}])[-12:]
+                            row.update(download_mbps=speed.get('download_mbps'),upload_mbps=speed.get('upload_mbps'),speed_at=speed.get('at'))
             except (OSError,ValueError,KeyError,http.client.HTTPException):pass
         await fetch_remote()
         order=rank({n:metrics[n] for n in peers if metrics[n].get('egress_matches')});router.order=[peers[n][2] for n in order]
         server=await asyncio.start_server(router.handle,'127.0.0.1',stored['relay'],limit=monitor.CHUNK)
         async def watch(mode):
-            token,ctx,port=peers[mode];row=metrics[mode];last_web=0;last_egress=stored.get('egress');udp_failures=0;history=collections.deque([row['rtt_ms']]*row['successes']+[None]*(5-row['successes']),maxlen=5)
+            token,ctx,port=peers[mode];row=metrics[mode];last_web=0;last_egress=stored.get('egress');udp_failures=0;history=collections.deque(histories[mode],maxlen=30)
             while True:
                 if mode in speed_busy:
                     await asyncio.sleep(3);continue
@@ -295,8 +309,8 @@ async def agent():
                 try:
                     rtt=await asyncio.wait_for(monitor.probe(token,ctx,port),14);router.mark(port);history.append(rtt);row['live']=True
                 except (OSError,ValueError,asyncio.TimeoutError,asyncio.IncompleteReadError):router.live.pop(port,None);row['live']=False;history.append(None)
-                good=[v for v in history if v is not None]
-                row.update(successes=len(good),attempts=5,rtt_ms=round(statistics.median(good),1) if good else None)
+                recent=list(history)[-5:];good=[v for v in recent if v is not None]
+                row.update(successes=len(good),attempts=5,rtt_ms=round(statistics.median(good),1) if good else None,**v3.sample_stats(list(history)),rtt_history=list(history))
                 if stored.get('egress')!=last_egress:
                     last_web=0;last_egress=stored.get('egress');udp_failures=0
                 if time.monotonic()-last_web>=60 and row['live']:
@@ -307,20 +321,60 @@ async def agent():
                         if last_egress==stored.get('egress') and (good or udp_failures>=2):row['udp_ok']=good
                     else:row['udp_ok']=False
                 if not row['live']:router.internet[port]=False;last_web=0
+                if selected_policy!='legacy' and row.get('https_ok') and row.get('live') and time.time()-row.get('ip_at',0)>=60:
+                    try:observed=await v3.observe_ip(port)
+                    except OSError:observed=None
+                    row.update(ip=observed,ip_at=time.time() if observed else 0)
                 await asyncio.sleep(10)
         async def publish():
+            nonlocal selected_policy,pin
             current=None
             while True:
-                order=rank({n:metrics[n] for n in peers if metrics[n].get('egress_matches')})
-                # Prefer actual UDP-capable Direct lanes over TCP-only lanes.
-                if stored.get('egress')=='direct':
-                    order.sort(key=lambda n:not metrics[n].get('udp_ok',False))
-                # Keep the current healthy lane unless a challenger has a
-                # meaningful score advantage; immediate fallback on failure.
-                if current in order and order and current!=order[0] and metrics[order[0]].get('udp_ok',False)==metrics[current].get('udp_ok',False) and metrics[order[0]]['score']<metrics[current]['score']*1.15 and peers[current][2] in router.available():
-                    order.remove(current);order.insert(0,current)
-                router.order=[peers[n][2] for n in order]
-                active=router.available();current=next((n for n in order if peers[n][2]==active[0]),None) if active else None
+                selected_policy=policy()
+                # Legacy remains the default. V3 is explicitly enabled per pair.
+                if selected_policy=='legacy':
+                    order=rank({n:metrics[n] for n in peers if metrics[n].get('egress_matches')})
+                    if stored.get('egress')=='direct':order.sort(key=lambda n:not metrics[n].get('udp_ok',False))
+                    if current in order and order and current!=order[0] and metrics[order[0]].get('udp_ok',False)==metrics[current].get('udp_ok',False) and metrics[order[0]]['score']<metrics[current]['score']*1.15:
+                        if peers[current][2] in router.available():order.remove(current);order.insert(0,current)
+                    router.configure('legacy',[peers[n][2] for n in order],[],[],{})
+                else:
+                    order=v3.rank({n:metrics[n] for n in peers},selected_policy)
+                    # A pin is persisted across restarts. Never accept a newly
+                    # observed exit automatically after the first enrollment.
+                    pin=pinned_ip()
+                    if pin is None and order:
+                        preferred=current if current in order else order[0]
+                        # On migration, pin the previous native route first;
+                        # never enroll a different exit just because its probe
+                        # finished earlier. An explicit rollback remains possible.
+                        try:old_port=read(ROOT/'route.json')['relay_port']
+                        except FileNotFoundError:old_port=None
+                        prior=next((n for n in peers if peers[n][2]==old_port),None)
+                        if prior is not None and prior not in order:
+                            router.configure(selected_policy,[],[],[],{})
+                            status('waiting_for_existing_exit');await asyncio.sleep(3);continue
+                        if prior is not None:preferred=prior
+                        candidate={'egress':stored.get('egress'),'ip':metrics[preferred]['ip']}
+                        with open(BASE/'control.lock','a') as f:
+                            try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                            except BlockingIOError:pass
+                            else:
+                                pin=pinned_ip()
+                                if pin is None:write(ROOT/'v3-pin.json',candidate);pin=candidate
+                    allowed=[]
+                    if pin and pin.get('egress')==stored.get('egress') and v3.public_ip(pin.get('ip')):
+                        now=time.time()
+                        allowed=[n for n in peers if metrics[n].get('ip')==pin['ip'] and 0<=now-metrics[n].get('ip_at',0)<=100 and metrics[n].get('egress_matches') and metrics[n].get('remote_verified') and 0<=now-metrics[n].get('remote_at',0)<=60]
+                    order=[n for n in order if n in allowed]
+                    if stored.get('egress')=='direct':order.sort(key=lambda n:not metrics[n].get('udp_ok',False))
+                    if selected_policy not in ('speed','streaming') and current in order and order and current!=order[0] and metrics[order[0]]['v3_score']<metrics[current]['v3_score']*1.15 and peers[current][2] in router.available():
+                        order.remove(current);order.insert(0,current)
+                    udp=[peers[n][2] for n in order if stored.get('egress')=='direct' and metrics[n].get('udp_ok')]
+                    capacities={peers[n][2]:max(1,v3.metric(metrics[n],'download_mbps') if selected_policy=='streaming' else min(v3.metric(metrics[n],'download_mbps'),v3.metric(metrics[n],'upload_mbps'))) for n in order}
+                    router.configure(selected_policy,[peers[n][2] for n in order],[peers[n][2] for n in allowed],udp,capacities,(pin.get('egress'),pin.get('ip')) if pin else None)
+                active=router.available()
+                current=next((n for n in order if peers[n][2]==active[0]),None) if active else None
                 if current:
                     with open(BASE/'control.lock','a') as f:
                         try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -328,6 +382,12 @@ async def agent():
                         else:
                             if not (ROOT/'disarmed').exists():
                                 route=ROOT/'route.json';desired=desired_route(stored,current,metrics)
+                                if selected_policy!='legacy':
+                                    desired['relay_port']=stored['relay']
+                                    # Stable route: the relay rejects UDP if no
+                                    # verified Direct lane remains; no Xray reload
+                                    # merely for a lane or health change.
+                                    desired['udp']=stored.get('egress')=='direct' and (bool(router.available(True)) or (route.exists() and read(route).get('relay_port')==stored['relay'] and read(route).get('udp') is True))
                                 if not route.exists() or read(route)!=desired:write(route,desired)
                 status('connected' if current else 'no_verified_route',current);await asyncio.sleep(3)
         speed_busy=set()
@@ -341,10 +401,11 @@ async def agent():
                 # so only manual requests or two bounded recovery attempts
                 # for a lane that never produced a valid measurement.
                 retry=[n for n in peers if retry_left[n]>0 and not metrics[n].get('speed_at')]
-                if manual or (retry and time.monotonic()-last_speed>=300):
+                auto=selected_policy!='legacy' and router.active==0 and time.monotonic()-last_speed>=1800
+                if manual or auto or (retry and time.monotonic()-last_speed>=300):
                     marker.unlink(missing_ok=True);last_speed=time.monotonic()
-                    for mode in (list(peers) if manual else retry):
-                        if not manual:retry_left[mode]-=1
+                    for mode in (list(peers) if manual or auto else retry):
+                        if not manual and not auto:retry_left[mode]-=1
                         try:
                             token,ctx,port=peers[mode]
                             if not await web_ok(port):continue
@@ -373,10 +434,11 @@ def list_profiles():
         unit=subprocess.run(['/usr/bin/systemctl','is-active','--quiet',service(d.name)],timeout=3).returncode==0
         try:route=read(d/'route.json')
         except OSError:route={}
+        r['policy']=read(d/'policy.json').get('policy','legacy') if (d/'policy.json').exists() else 'legacy'
         r.update(pair_id=d.name,domain=stored['domain'],inbound_id=stored['inbound_id'],inbound_tag=stored['inbound_tag'],inbound_port=stored['inbound_port'],relay_port=route.get('relay_port',r.get('relay_port',stored['relay'])),udp_enabled=route.get('udp',False),route_armed=(d/'route.json').exists(),service_running=unit)
         if not unit:r.update(selected=None,state=r.get('state','not_running') if r.get('state') not in ('connected','testing','provisioning','queued') else 'not_running')
         rows.append(r)
-    return {'ok':True,'profiles':rows}
+    return {'ok':True,'profiles':rows,'network':network_v3.snapshot()}
 
 def manage(req):
     global ROOT
@@ -405,6 +467,12 @@ def manage(req):
     if not ID.fullmatch(i):raise ValueError('Invalid profile')
     ROOT=BASE/i
     if not (ROOT/'pair.json').is_file():raise ValueError('Invalid profile')
+    if action=='policy':
+        if set(req)!={'action','id','policy'} or req['policy'] not in v3.POLICIES:raise ValueError('Invalid V3 policy')
+        write(ROOT/'policy.json',{'policy':req['policy']});return list_profiles()
+    if action=='repin':
+        if set(req)!={'action','id'} or policy()=='legacy':raise ValueError('Invalid V3 pin reset')
+        (ROOT/'v3-pin.json').unlink(missing_ok=True);return list_profiles()
     if action=='retest':
         (ROOT/'retest').touch(mode=0o600);return list_profiles()
     if action=='arm':
@@ -456,3 +524,4 @@ if __name__=='__main__':
             msg=str(e);safe=('Invalid','Paste','Existing pairing','Stop automatic','Automatic tunnel','Request too large')
             print(json.dumps({'ok':False,'error':msg if msg.startswith(safe) else 'Invalid pairing request'}))
         except Exception:print(json.dumps({'ok':False,'error':'Automatic tunnel operation failed; check local service'}))
+

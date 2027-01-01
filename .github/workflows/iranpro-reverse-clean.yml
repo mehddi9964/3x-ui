@@ -1,7 +1,7 @@
 name: IranPro clean native panel build
 on:
   push:
-    branches: [iranpro-reverse-clean, iranpro-reverse-auto-candidate, iranpro-reverse-udp-stable]
+    branches: [iranpro-reverse-clean, iranpro-reverse-auto-candidate, iranpro-reverse-udp-stable, iranpro-reverse-v3-candidate]
   workflow_dispatch:
     inputs:
       publish_release:
@@ -108,3 +108,4 @@ jobs:
             --notes "Matching panel, Xray 26.12.22, data assets and Reverse Auto installer. Both architecture jobs passed." \
             iranpro-xui-linux-amd64.tar.gz* iranpro-xui-linux-arm64.tar.gz*
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+

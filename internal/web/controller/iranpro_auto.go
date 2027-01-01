@@ -23,7 +23,7 @@ const iranProAutoHelper = "/usr/local/libexec/iranpro-auto-peer/auto_peer.py"
 func (a *XraySettingController) iranproAuto(c *gin.Context) {
     c.Header("Cache-Control","no-store")
     if !session.IsLogin(c) || c.GetBool("api_authed") { c.AbortWithStatus(http.StatusForbidden);return }
-    var req struct{ Action string `json:"action"`; Link string `json:"link"`; Domain string `json:"domain"`; InboundID int `json:"inbound_id"`; ID string `json:"id"` }
+    var req struct{ Action string `json:"action"`; Link string `json:"link"`; Domain string `json:"domain"`; InboundID int `json:"inbound_id"`; ID string `json:"id"`; Policy string `json:"policy"` }
     raw,err:=io.ReadAll(http.MaxBytesReader(c.Writer,c.Request.Body,8192));defer clear(raw)
     decoder:=json.NewDecoder(bytes.NewReader(raw));decoder.DisallowUnknownFields()
     if err!=nil || !json.Valid(raw) || decoder.Decode(&req)!=nil {jsonObj(c,nil,errors.New("invalid Reverse request"));return}
@@ -47,6 +47,14 @@ func (a *XraySettingController) iranproAuto(c *gin.Context) {
         if args["inbound_id"]=="" || len(req.Link)>2048 || len(req.Domain)>253 {jsonObj(c,nil,errors.New("select an enabled local inbound and provide its scoped pairing link"));return}
         args["link"]=req.Link;args["domain"]=req.Domain
         args["cert"],_=a.SettingService.GetCertFile();args["key"],_=a.SettingService.GetKeyFile()
+    case "policy","repin":
+        origin,originErr:=url.Parse(c.GetHeader("Origin"))
+        if originErr!=nil || origin.Scheme!="https" || !strings.EqualFold(origin.Host,c.Request.Host) {jsonObj(c,nil,errors.New("Reverse policy needs same-origin HTTPS"));return}
+        args["id"]=req.ID
+        if req.Action=="policy" {
+            switch req.Policy {case "legacy","auto","speed","gaming","streaming","stable":args["policy"]=req.Policy
+            default:jsonObj(c,nil,errors.New("invalid Reverse policy"));return}
+        }
     case "retest","arm","rollback","stop","forget":
         if (req.Action=="stop" || req.Action=="forget")&&service.IranProAutoApplied(req.ID){jsonObj(c,nil,errors.New("rollback is not yet applied to the running Xray"));return}
         args["id"]=req.ID
@@ -63,9 +71,10 @@ func (a *XraySettingController) iranproAuto(c *gin.Context) {
         return true
     }
     if err!=nil||len(result)>131072 {if unavailable(){return};jsonObj(c,nil,errors.New("Reverse helper unavailable; install the matching candidate"));return}
-    var response struct { OK bool `json:"ok"`; Error string `json:"error"`; Profiles []map[string]any `json:"profiles"` }
+    var response struct { OK bool `json:"ok"`; Error string `json:"error"`; Profiles []map[string]any `json:"profiles"`; Network map[string]any `json:"network"` }
     if json.Unmarshal(result,&response)!=nil {if unavailable(){return};jsonObj(c,nil,errors.New("invalid Reverse helper response"));return}
     if !response.OK {if unavailable(){return};jsonObj(c,nil,errors.New("Reverse action refused; check selected inbound, profile state, pairing and ports"));return}
     for _,p:=range response.Profiles {if id,ok:=p["pair_id"].(string);ok {p["route_applied"]=service.IranProAutoApplied(id)}}
-    jsonObj(c,map[string]any{"profiles":response.Profiles,"inbounds":options},nil)
+    jsonObj(c,map[string]any{"profiles":response.Profiles,"inbounds":options,"network":response.Network},nil)
 }
+

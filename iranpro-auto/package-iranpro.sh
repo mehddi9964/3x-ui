@@ -28,9 +28,10 @@ install -m 644 x-ui.service.debian "$DIR/x-ui.service.debian"
 python3 iranpro-auto/prepare_installer.py install.sh "$DIR/iranpro-installer.sh"
 chmod 755 "$DIR/iranpro-installer.sh"
 install -m 755 iranpro-auto/install.sh "$DIR/iranpro-auto/install.sh"
-install -m 644 iranpro-auto/{auto_peer,monitor,peer_router}.py "$DIR/iranpro-auto/"
+install -m 644 iranpro-auto/{auto_peer,monitor,peer_router,v3,network_v3}.py "$DIR/iranpro-auto/"
 install -m 644 iranpro-auto/iranpro-auto-peer@.service "$DIR/iranpro-auto/"
 printf '%s\n' "$COMMIT" > "$DIR/COMMIT"
 OUT="iranpro-xui-linux-$ARCH.tar.gz"
 tar -C "$WORK" -czf "$OUT" x-ui
 sha256sum "$OUT" > "$OUT.sha256"
+
