@@ -3,6 +3,11 @@ on:
   push:
     branches: [iranpro-reverse-clean, iranpro-reverse-auto-candidate]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish verified AMD64 and ARM64 IranPro installer bundles
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -52,8 +57,54 @@ jobs:
           XRAY_BIN="$PWD/candidate/xray" python3 -m unittest discover -s iranpro-auto -v
           cp -a iranpro-auto candidate/
           find candidate/iranpro-auto -type d -name __pycache__ -prune -exec rm -rf {} +
+      - name: Package complete IranPro installer
+        run: bash iranpro-auto/package-iranpro.sh "${{ matrix.arch }}" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iranpro-install-linux-${{ matrix.arch }}
+          path: |
+            iranpro-xui-linux-${{ matrix.arch }}.tar.gz
+            iranpro-xui-linux-${{ matrix.arch }}.tar.gz.sha256
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: iranpro-reverse-auto-linux-${{ matrix.arch }}
           path: candidate/
           if-no-files-found: error
+
+  publish-iranpro-release:
+    needs: native-build-and-test
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref == 'refs/heads/iranpro-reverse-udp-stable'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: iranpro-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: iranpro-install-linux-*
+          merge-multiple: true
+          path: release
+      - name: Verify both packages and publish immutable version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          cd release
+          for arch in amd64 arm64; do
+            sha256sum --strict -c "iranpro-xui-linux-$arch.tar.gz.sha256"
+            test "$(tar -xOzf "iranpro-xui-linux-$arch.tar.gz" x-ui/COMMIT)" = "$GITHUB_SHA"
+          done
+          tag="iranpro-$GITHUB_SHA"
+          # Draft first: installers never see an incomplete release.
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to overwrite its assets."
+            exit 1
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "IranPro Reverse Auto ${GITHUB_SHA:0:12}" \
+            --notes "Matching panel, Xray 26.12.22, data assets and Reverse Auto installer. Both architecture jobs passed." \
+            iranpro-xui-linux-amd64.tar.gz* iranpro-xui-linux-arm64.tar.gz*
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
