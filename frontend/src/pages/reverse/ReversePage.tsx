@@ -3,9 +3,9 @@ import { Alert, Button, Card, Form, Input, Select, Space, Table, Tag, Typography
 import { httpRequest } from '@/api/http-init';
 
 type Inbound = { id: number; tag: string; port: number; remark: string };
-type Lane = { mode: string; label: string; state: string; successes?: number; attempts?: number; rtt_ms?: number; download_mbps?: number; upload_mbps?: number; https_ok?: boolean; remote_running?: boolean; remote_verified?: boolean; score?: number };
-type Profile = { pair_id: string; domain: string; inbound_port: string; inbound_tag: string; state: string; selected?: string; egress?: string; route_armed?: boolean; route_applied?: boolean; service_running?: boolean; remote_stop_pending?: boolean; candidates?: Lane[] };
-type View = { profiles: Profile[]; inbounds: Inbound[] };
+type Lane = { mode: string; label: string; state: string; successes?: number; attempts?: number; rtt_ms?: number; download_mbps?: number; upload_mbps?: number; https_ok?: boolean; remote_running?: boolean; remote_verified?: boolean; score?: number; udp_ok?: boolean };
+type Profile = { pair_id: string; domain: string; inbound_port: string; inbound_tag: string; state: string; selected?: string; egress?: string; route_armed?: boolean; route_applied?: boolean; service_running?: boolean; remote_stop_pending?: boolean; candidates?: Lane[]; udp_enabled?: boolean };
+type View = { profiles: Profile[]; inbounds: Inbound[]; helper_error?: boolean };
 type Fields = { domain: string; api: string; key: string; inbound_id: number };
 
 async function request(body: Record<string, unknown>): Promise<View> {
@@ -21,7 +21,7 @@ export default function ReversePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const refresh = useCallback(async () => {
-    try { setView(await request({ action: 'status' })); setError(''); }
+    try { const data=await request({ action: 'status' }); setView(data); setError(data.helper_error ? 'ارتباط با سرویس Reverse برقرار نشد؛ فهرست Inbound مستقل بارگذاری شد.' : ''); }
     catch { setError('ارتباط با سرویس Reverse برقرار نشد. نسخه و نصب سرویس را بررسی کنید.'); }
   }, []);
   useEffect(() => {
@@ -48,9 +48,9 @@ export default function ReversePage() {
     <Space direction="vertical" size="large" style={{ width: '100%' }}>
       <Card title="Reverse Auto">
         <Typography.Paragraph>
-          در Hiddify یک کلید اختصاصی Reverse برای دامنه این سرور و خروجی سایفون موردنظر ایجاد کنید. این سرویس فقط پس از تست واقعی، مسیر Inbound منتخب را تغییر می‌دهد.
+          در Hiddify یک کلید اختصاصی Reverse برای دامنه این سرور و خروجی Direct یا سایفون موردنظر ایجاد کنید. این سرویس فقط پس از تست واقعی، مسیر Inbound منتخب را تغییر می‌دهد.
         </Typography.Paragraph>
-        <Alert type="info" showIcon style={{ marginBottom: 16 }} message="پورت‌های آزمایشی باید آزاد و در دسترس باشند؛ H2/H3 به گواهی معتبر دامنه نیاز دارند و H3 بدون دسترسی UDP تأیید نمی‌شود. ترافیک کاربر TCP است." />
+        <Alert type="info" showIcon style={{ marginBottom: 16 }} message="پورت‌های آزمایشی باید آزاد و در دسترس باشند؛ H2/H3 به گواهی معتبر دامنه نیاز دارند و H3 بدون دسترسی UDP تأیید نمی‌شود. UDP فقط برای Direct و پس از تست واقعی فعال می‌شود؛ سایفون بدون خروجی جایگزین TCP-only است." />
         {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} />}
         <Form<Fields> form={form} layout="vertical" onFinish={start}>
           <Form.Item name="domain" label="دامنه تونل ایران" rules={[{ required: true }]}><Input dir="ltr" placeholder="ir.example.com" autoComplete="off" /></Form.Item>
@@ -66,6 +66,7 @@ export default function ReversePage() {
             <Tag color={p.route_applied ? 'green' : 'default'}>{p.route_applied ? 'Rule فعال در Xray' : p.route_armed ? 'در انتظار اعمال Rule' : 'بدون تغییر مسیر'}</Tag>
             <Tag>{p.selected ? 'مسیر منتخب: ' + p.selected.toUpperCase() : 'مسیر تأییدشده ندارد'}</Tag>
             {p.egress && <Tag>خروجی: {p.egress}</Tag>}
+            <Tag color={p.udp_enabled && p.route_applied ? "green" : "default"}>{p.udp_enabled && p.route_applied ? "TCP + UDP" : "TCP-only / UDP تأیید نشده"}</Tag>
           </Space>
           <Typography.Paragraph style={{ marginTop: 12 }}>
             انتخاب: ۵۰٪ پایداری، ۳۰٪ سرعت دوطرفه، ۲۰٪ تأخیر؛ فقط مسیر دارای انتقال واقعی و تست HTTPS موفق.
@@ -79,6 +80,7 @@ export default function ReversePage() {
             { title: 'Download Mbps', render: (_, l) => metric(l.download_mbps) },
             { title: 'Upload Mbps', render: (_, l) => metric(l.upload_mbps) },
             { title: 'HTTPS', render: (_, l) => l.https_ok === undefined ? '—' : l.https_ok ? 'OK' : 'ناموفق' },
+            { title: 'UDP', render: (_, l) => l.udp_ok ? 'OK' : l.udp_ok === false ? 'تأیید نشده' : '—' },
             { title: 'امتیاز', render: (_, l) => metric(l.score) },
           ]} />
           {p.remote_stop_pending && <Alert type="warning" message="توقف هیدیفای تأیید نشده است؛ اتصال را در هیدیفای لغو کنید." />}

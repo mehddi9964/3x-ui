@@ -1,4 +1,4 @@
-import os, tempfile, subprocess, unittest, time
+import os, tempfile, subprocess, unittest, time, copy
 from pathlib import Path
 from unittest.mock import patch
 import auto_peer as a
@@ -16,6 +16,15 @@ class Auto(unittest.TestCase):
         self.assertEqual(a.rank(rows),['h2'])
         rows['h2']['https_ok']=False
         self.assertEqual(a.rank(rows),[])
+    def test_native_route_udp_only_if_verified_direct(self):
+        stored={'inbound_id':'1','inbound_port':'443','inbound_tag':'in-443','relay':27800,'lane_ports':{'ws':27801},'egress':'direct'}
+        with patch.object(a,'ROOT',Path('/tmp/p0000000000000001')):
+            r=a.desired_route(stored,'ws',{'ws':{'udp_ok':True}})
+            self.assertEqual(r['relay_port'],27801)
+            self.assertTrue(r['udp'])
+            self.assertFalse(a.desired_route(stored,'ws',{'ws':{'udp_ok':False}})['udp'])
+            stored['egress']='core-outbound-psiphon-de'
+            self.assertFalse(a.desired_route(stored,'ws',{'ws':{'udp_ok':True}})['udp'])
     def test_relay_failclosed(self):
         r=a.ChoiceRouter([27801,27802,27803]);r.order=[27801,27803,27802]
         self.assertEqual(r.available(),[])
@@ -30,6 +39,12 @@ class Auto(unittest.TestCase):
             subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=ir.example.com','-keyout',td+'/key.pem','-out',td+'/cert.pem'],check=True,capture_output=True)
             for index,mode in enumerate(a.MODES):
                 lane=a.generate(mode,'ir.example.com',28080 if mode=='ws' else 28443,27801+index)
+                old=copy.deepcopy(lane)
+                old['config']['inbounds'][1]['settings']['udp']=False
+                old['config']['routing']['rules'][0]['network']='tcp'
+                a.upgrade_lane(mode,old)
+                self.assertEqual(old,lane)
+                self.assertTrue(lane['config']['inbounds'][1]['settings']['udp'])
                 p=Path(td)/'config.json';a.write(p,lane['config'])
                 r=subprocess.run([str(core),'run','-test','-c',str(p)],capture_output=True,text=True)
                 self.assertEqual(r.returncode,0,r.stdout+r.stderr)

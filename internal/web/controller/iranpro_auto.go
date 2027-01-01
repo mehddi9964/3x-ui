@@ -57,10 +57,15 @@ func (a *XraySettingController) iranproAuto(c *gin.Context) {
     cmd:=exec.CommandContext(ctx,"/usr/bin/python3","-Es",iranProAutoHelper)
     cmd.Stdin=bytes.NewReader(input)
     result,err:=cmd.Output()
-    if err!=nil||len(result)>131072 {jsonObj(c,nil,errors.New("Reverse helper unavailable; install the matching candidate"));return}
+    unavailable:=func()bool{
+        if req.Action!="status"{return false}
+        jsonObj(c,map[string]any{"profiles":[]any{},"inbounds":options,"helper_error":true},nil)
+        return true
+    }
+    if err!=nil||len(result)>131072 {if unavailable(){return};jsonObj(c,nil,errors.New("Reverse helper unavailable; install the matching candidate"));return}
     var response struct { OK bool `json:"ok"`; Error string `json:"error"`; Profiles []map[string]any `json:"profiles"` }
-    if json.Unmarshal(result,&response)!=nil {jsonObj(c,nil,errors.New("invalid Reverse helper response"));return}
-    if !response.OK {jsonObj(c,nil,errors.New("Reverse action refused; check selected inbound, profile state, pairing and ports"));return}
+    if json.Unmarshal(result,&response)!=nil {if unavailable(){return};jsonObj(c,nil,errors.New("invalid Reverse helper response"));return}
+    if !response.OK {if unavailable(){return};jsonObj(c,nil,errors.New("Reverse action refused; check selected inbound, profile state, pairing and ports"));return}
     for _,p:=range response.Profiles {if id,ok:=p["pair_id"].(string);ok {p["route_applied"]=service.IranProAutoApplied(id)}}
     jsonObj(c,map[string]any{"profiles":response.Profiles,"inbounds":options},nil)
 }

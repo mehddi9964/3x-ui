@@ -26,6 +26,7 @@ type iranProAutoRoute struct {
     InboundTag string `json:"inbound_tag"`
     InboundPort int `json:"inbound_port"`
     RelayPort int `json:"relay_port"`
+    UDP bool `json:"udp,omitempty"`
 }
 
 func IranProAutoInboundEligible(i *model.Inbound) bool {
@@ -89,10 +90,11 @@ func injectIranProAutoRoutes(cfg *xray.Config, inbounds []*model.Inbound, reques
         o,_:=json.Marshal(map[string]any{"tag":tag,"protocol":"socks","settings":map[string]any{"address":"127.0.0.1","port":r.RelayPort}})
         deny,_:=json.Marshal(map[string]any{"tag":tag+"-deny","protocol":"blackhole"})
         out=append(out,o,deny)
-        // TCP via selected verified route, all remaining traffic from this
+        // TCP and independently verified UDP via the native lane; all other traffic from this
         // inbound explicitly denied. Other inbound rules retain their exact order.
+        network:="tcp";if r.UDP {network="tcp,udp"}
         for _,rule:=range []map[string]any{
-            {"type":"field","inboundTag":[]string{r.InboundTag},"network":"tcp","outboundTag":tag},
+            {"type":"field","inboundTag":[]string{r.InboundTag},"network":network,"outboundTag":tag},
             {"type":"field","inboundTag":[]string{r.InboundTag},"outboundTag":tag+"-deny"},
         } { b,_:=json.Marshal(rule);prefix=append(prefix,b) }
     }
@@ -121,7 +123,7 @@ func IranProAutoApplied(id string) bool {
 }
 
 // The service watches desired, root-owned route overlays, not transient ping
-// measurements. Changing lane inside the relay never reloads production Xray.
+// measurements. A selected native lane or UDP capability change reloads Xray.
 func StartIranProAutoReconciler() {
     iranProAutoOnce.Do(func(){go func(){
         tick:=time.NewTicker(10*time.Second);defer tick.Stop()
