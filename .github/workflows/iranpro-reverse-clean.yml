@@ -1,7 +1,7 @@
 name: IranPro clean native panel build
 on:
   push:
-    branches: [iranpro-reverse-clean, iranpro-reverse-auto-candidate]
+    branches: [iranpro-reverse-clean, iranpro-reverse-auto-candidate, iranpro-reverse-udp-stable]
   workflow_dispatch:
     inputs:
       publish_release:
@@ -74,7 +74,7 @@ jobs:
 
   publish-iranpro-release:
     needs: native-build-and-test
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref == 'refs/heads/iranpro-reverse-udp-stable'
+    if: github.ref == 'refs/heads/iranpro-reverse-udp-stable' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
     runs-on: ubuntu-latest
     permissions:
       contents: write
